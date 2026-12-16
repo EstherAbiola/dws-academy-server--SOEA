@@ -47,6 +47,12 @@ const ProgrammeEnrollment = sequelize.define(
     source: { type: DataTypes.STRING, allowNull: false, defaultValue: "paystack" },
     enrolledBy: { type: DataTypes.UUID, allowNull: true },
     notes: { type: DataTypes.TEXT, allowNull: false, defaultValue: "" },
+    // Set by the team for learners whose payments they manage by hand: at least this
+    // many instalments' worth of modules stay open whatever has been paid.
+    instalmentsGranted: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    // True when the team manages this learner's payments: no due dates, reminders
+    // or automatic pausing.
+    manualBilling: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   },
   {
     tableName: "programme_enrollments",

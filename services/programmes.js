@@ -124,6 +124,14 @@ export function instalmentsCovered(programme, amountPaid) {
   );
 }
 
+/** Instalments' worth of modules to open: what's paid, or more if the team granted it. */
+export function effectiveInstalments(programme, pe) {
+  return Math.min(
+    programme.instalmentCount,
+    Math.max(instalmentsCovered(programme, pe.amountPaid), Number(pe.instalmentsGranted) || 0),
+  );
+}
+
 export function unlockedModules(programme, pe) {
   if (pe.status === "paid" || isFullyPaid(programme, pe.amountPaid)) {
     return Array.from({ length: MODULE_COUNT }, (_, i) => i + 1);
@@ -154,6 +162,7 @@ export function nextAmountDue(programme, pe) {
 }
 
 function computeNextDue(programme, pe) {
+  if (pe.manualBilling) return null;
   if (isFullyPaid(programme, pe.amountPaid) || !pe.startedAt) return null;
   return addMonths(pe.startedAt, pe.instalmentsPaid);
 }
@@ -282,7 +291,7 @@ export async function creditProgrammePayment({
     else await ProgrammePayment.create(values, { transaction });
 
     fresh.amountPaid = Number(fresh.amountPaid) + Number(amount);
-    fresh.instalmentsPaid = instalmentsCovered(programme, fresh.amountPaid);
+    fresh.instalmentsPaid = effectiveInstalments(programme, fresh);
     if (!fresh.startedAt) fresh.startedAt = paidAt;
     fresh.nextDueAt = computeNextDue(programme, fresh);
 
@@ -638,6 +647,8 @@ export async function adminEnrolLearner({
   note = "",
   adminId,
   sendWelcome = true,
+  instalmentsGranted = 0,
+  manualBilling = false,
 }) {
   const programme = await Programme.findOne({ where: { slug: programmeSlug } });
   if (!programme) {
@@ -664,6 +675,8 @@ export async function adminEnrolLearner({
       source: "admin",
       enrolledBy: adminId,
       notes: note,
+      instalmentsGranted: Math.max(0, Math.min(programme.instalmentCount, Number(instalmentsGranted) || 0)),
+      manualBilling: Boolean(manualBilling),
     },
   });
   if (!peCreated && Number(pe.amountPaid) > 0) {
@@ -743,4 +756,24 @@ export async function handleInvoiceFailed(data) {
     ],
   });
   return { handled: true };
+}
+
+/**
+ * Team settings for one learner: how many instalments' worth of modules to open,
+ * and whether the team manages their payments by hand (no reminders or pausing).
+ */
+export async function updateAccessSettings(pe, programme, { instalmentsGranted, manualBilling }) {
+  if (instalmentsGranted !== undefined) {
+    pe.instalmentsGranted = Math.max(0, Math.min(programme.instalmentCount, Number(instalmentsGranted) || 0));
+  }
+  if (manualBilling !== undefined) pe.manualBilling = Boolean(manualBilling);
+  pe.instalmentsPaid = effectiveInstalments(programme, pe);
+  pe.nextDueAt = computeNextDue(programme, pe);
+  if (isFullyPaid(programme, pe.amountPaid)) pe.status = "paid";
+  else if (pe.status === "paused" && (pe.manualBilling || !isOverdueForPause(pe))) {
+    pe.status = "active";
+    pe.pausedAt = null;
+  }
+  await pe.save();
+  return syncProgrammeAccess(pe, programme);
 }
