@@ -31,6 +31,8 @@ import {
   updateAccessSettings,
 } from "../services/programmes.js";
 import { runDailyJob } from "../services/dailyJob.js";
+import * as notify from "../services/notifications.js";
+import { addMonths } from "../services/programmes.js";
 
 const router = express.Router();
 
@@ -390,6 +392,68 @@ router.post("/cron/daily", async (req, res, next) => {
       return res.status(401).json({ error: "Not allowed" });
     }
     res.json(await runDailyJob(new Date()));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/programmes/admin/test-emails — sends one of every email to the signed-in
+// admin (and the team note to the team inbox), with sample details, so the team can
+// see exactly what learners receive.
+router.post("/admin/test-emails", protect, strictAdminOnly, async (req, res, next) => {
+  try {
+    const user = await User.findByPk(req.user.id, { attributes: ["id", "name", "email"] });
+    const programme =
+      (await Programme.findOne({ where: { slug: "professional-year" } })) ||
+      (await ensureProgrammes()).find((p) => p.slug === "professional-year");
+    const now = new Date();
+    const pe = {
+      id: "sample",
+      userId: user.id,
+      amountPaid: programme.instalmentAmount,
+      instalmentsPaid: 1,
+      instalmentsGranted: 0,
+      status: "active",
+      paymentMode: "instalment",
+      intake: "Intake 1 · 19 January 2027",
+      startedAt: now,
+      nextDueAt: addMonths(now, 1),
+    };
+    const summary = await programmeSummary(pe, programme);
+    const sample = { id: "sample-course", title: "The Eventpreneur" };
+    const next = { id: "sample-next", title: "Business Strategy and Operations" };
+    const results = {
+      welcome: await notify.programmeWelcome({ user, programme, pe, summary, amount: programme.instalmentAmount, accountCreated: true }),
+      paymentReceived: await notify.programmePaymentReceived({
+        user,
+        programme,
+        pe,
+        summary: { ...summary, amountPaid: programme.instalmentAmount * 2, nextAmountDue: programme.instalmentAmount },
+        amount: programme.instalmentAmount,
+        result: { newModules: [4, 5, 6, 7], fullyPaid: false, resumed: false },
+      }),
+      dueSoon: await notify.programmeDueSoon({ user, programme, pe, summary }),
+      overdue: await notify.programmeOverdue({ user, programme, summary }),
+      cardFailed: await notify.programmePaymentFailed({ user, programme, summary }),
+      paused: await notify.programmePaused({ user, programme, summary }),
+      courseEnrolled: await notify.courseEnrolled({ user, course: sample }),
+      courseCompleted: await notify.courseCompleted({ user, course: sample, nextCourse: next }),
+      nudge3: await notify.inactivityNudge({ user, days: 3, course: sample }),
+      nudge7: await notify.inactivityNudge({ user, days: 7, course: sample }),
+      teamNote: await notify.teamNote({
+        subject: "Test: new programme enrolment",
+        lines: [`This is a test sent by ${user.name}. Real team notes look like this.`],
+      }),
+    };
+    const failed = Object.entries(results)
+      .filter(([, r]) => r?.failed)
+      .map(([name, r]) => ({ name, message: r.message }));
+    res.json({
+      sentTo: user.email,
+      teamInbox: (await import("../config/email.js")).TEAM_EMAIL(),
+      total: Object.keys(results).length,
+      failed,
+    });
   } catch (err) {
     next(err);
   }
