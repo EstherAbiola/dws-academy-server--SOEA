@@ -72,7 +72,7 @@ async function safeSend({ to, subject, html, kind }) {
     console.error(
       JSON.stringify({ scope: "email", event: "send_failed", kind, to, message: err?.message }),
     );
-    return { failed: true };
+    return { failed: true, message: err?.message || "Email could not be sent" };
   }
 }
 

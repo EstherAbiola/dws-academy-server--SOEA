@@ -355,6 +355,17 @@ describe("Programmes: admin", () => {
     assert.deepEqual(await openModules(email), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   });
 
+  it("sends one of every email to the admin who asks for a test", async () => {
+    sent.length = 0;
+    const res = await request(app)
+      .post("/api/programmes/admin/test-emails")
+      .set("Authorization", `Bearer ${adminToken}`);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.failed.length, 0);
+    assert.equal(sent.filter((m) => m.to === admin.email).length, 10);
+    assert.ok(sent.some((m) => m.to === "schoolofeventsafrica@gmail.com"));
+  });
+
   it("does not let a learner use the admin routes", async () => {
     const learner = await createUser();
     const res = await request(app)
