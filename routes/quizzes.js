@@ -40,6 +40,8 @@ async function requireQuizAccess(req, quiz) {
     where: { userId: req.user.id, courseId: course.id },
   });
   if (!enrollment) return { allowed: false, status: 403 };
+  // Paused by a missed programme instalment (finished courses stay open).
+  if (enrollment.accessPaused && !enrollment.isCompleted) return { allowed: false, status: 403 };
   return { allowed: true, module, course, enrollment };
 }
 

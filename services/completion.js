@@ -3,6 +3,10 @@ import Lesson from "../models/Lesson.js";
 import LessonProgress from "../models/LessonProgress.js";
 import Quiz from "../models/Quiz.js";
 import QuizAttempt from "../models/QuizAttempt.js";
+import User from "../models/User.js";
+import Course from "../models/Course.js";
+import Enrollment from "../models/Enrollment.js";
+import { courseCompleted } from "./notifications.js";
 
 export const PASS_PERCENTAGE = 80;
 
@@ -118,9 +122,41 @@ export async function syncCourseCompletion(enrollment) {
 
   if (result.isCompleted && !enrollment.isCompleted) {
     await enrollment.update({ isCompleted: true, completedAt: new Date() });
+    await sendCompletionEmail(enrollment);
   } else if (!result.isCompleted && enrollment.isCompleted) {
     await enrollment.update({ isCompleted: false, completedAt: null });
   }
 
   return result;
+}
+
+/**
+ * "Well done" email when a course is finished, pointing programme learners at the
+ * next module they have open. Never fails the request that completed the course.
+ */
+async function sendCompletionEmail(enrollment) {
+  try {
+    const [user, course] = await Promise.all([
+      User.findByPk(enrollment.userId),
+      Course.findByPk(enrollment.courseId),
+    ]);
+    if (!user || !course) return;
+    let nextCourse = null;
+    if (course.programmeModule) {
+      const open = await Enrollment.findAll({
+        where: { userId: user.id, isCompleted: false, accessPaused: false },
+        include: [{ model: Course, attributes: ["id", "title", "programmeModule"] }],
+      });
+      nextCourse =
+        open
+          .map((e) => e.Course)
+          .filter((c) => c && c.programmeModule > course.programmeModule)
+          .sort((a, b) => a.programmeModule - b.programmeModule)[0] || null;
+    }
+    await courseCompleted({ user, course, nextCourse });
+  } catch (err) {
+    console.error(
+      JSON.stringify({ scope: "email", event: "completion_email_failed", message: err?.message }),
+    );
+  }
 }

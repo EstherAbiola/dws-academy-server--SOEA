@@ -35,6 +35,9 @@ const User = sequelize.define(
     avatarCloudinaryId: { type: DataTypes.STRING, defaultValue: "" },
     isBlocked: { type: DataTypes.BOOLEAN, defaultValue: false },
     deactivatedAt: { type: DataTypes.DATE, allowNull: true },
+    // Last time the user made a signed-in request (updated at most hourly). Drives
+    // the "we miss you" nudges in services/dailyJob.js.
+    lastActiveAt: { type: DataTypes.DATE, allowNull: true },
   },
   { tableName: "users", timestamps: true },
 );

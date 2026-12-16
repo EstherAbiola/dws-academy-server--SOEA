@@ -42,3 +42,33 @@ export async function verifyPaystackTransaction(reference) {
 
   return data.data;
 }
+
+async function paystackRequest(method, path, body) {
+  const response = await fetch(`${PAYSTACK_BASE_URL}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${getPaystackSecretKey()}`,
+      "Content-Type": "application/json",
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.status) {
+    throw new Error(data?.message || `Paystack ${method} ${path} failed`);
+  }
+  return data.data;
+}
+
+/** Active subscriptions for a Paystack customer (id or code). */
+export async function listCustomerSubscriptions(customer) {
+  const list = await paystackRequest(
+    "GET",
+    `/subscription?customer=${encodeURIComponent(customer)}&perPage=50`,
+  );
+  return Array.isArray(list) ? list : [];
+}
+
+/** Stops a subscription so Paystack charges the card no more. */
+export async function disableSubscription(code, token) {
+  return paystackRequest("POST", "/subscription/disable", { code, token });
+}

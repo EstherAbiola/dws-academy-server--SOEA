@@ -38,6 +38,7 @@ export async function protect(req, res, next) {
         "isBlocked",
         "deactivatedAt",
         "passwordSetupRequired",
+        "lastActiveAt",
       ],
     });
 
@@ -48,6 +49,17 @@ export async function protect(req, res, next) {
       return res.status(403).json({ error: "This account has been deactivated." });
 
     req.user = { id: user.id, email: user.email, role: user.role };
+
+    // Remember when they were last here (at most hourly), for the "we miss you"
+    // nudges. Never let this hold up or fail the request.
+    const lastSeen = user.lastActiveAt ? new Date(user.lastActiveAt).getTime() : 0;
+    if (Date.now() - lastSeen > 60 * 60 * 1000) {
+      try {
+        await User.update({ lastActiveAt: new Date() }, { where: { id: user.id } });
+      } catch {
+        // ignore
+      }
+    }
     next();
   } catch (err) {
     next(err);

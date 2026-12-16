@@ -36,6 +36,8 @@ mock.module("../config/paystack.js", {
     getPaystackSecretKey: () => process.env.PAYSTACK_SECRET_KEY,
     initializePaystackTransaction: async () => nextInitializeResult,
     verifyPaystackTransaction: async (reference) => verifyImpl(reference),
+    listCustomerSubscriptions: async () => [],
+    disableSubscription: async () => ({}),
   },
 });
 

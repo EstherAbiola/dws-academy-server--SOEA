@@ -31,6 +31,11 @@ const Enrollment = sequelize.define(
       allowNull: true,
       references: { model: "users", key: "id" },
     },
+    // Set when this enrolment was granted by a hybrid programme (see
+    // services/programmes.js). Only these enrolments are paused when a programme
+    // instalment is missed; a course someone bought on its own is never paused.
+    programmeEnrollmentId: { type: DataTypes.UUID, allowNull: true },
+    accessPaused: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   },
   {
     tableName: "enrollments",

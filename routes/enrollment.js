@@ -1,4 +1,5 @@
 import express from "express";
+import { courseEnrolled } from "../services/notifications.js";
 import { Op } from "sequelize";
 import Enrollment from "../models/Enrollment.js";
 import LessonProgress from "../models/LessonProgress.js";
@@ -52,6 +53,8 @@ router.post("/:courseId", protect, async (req, res, next) => {
     });
 
     if (!created) return res.status(400).json({ error: "Already enrolled" });
+    const learner = await User.findByPk(req.user.id);
+    if (learner) await courseEnrolled({ user: learner, course });
     res.status(201).json(enrollment);
   } catch (err) {
     next(err);
@@ -135,6 +138,11 @@ router.post(
 
       if (!enrollment) {
         return res.status(404).json({ error: "Not enrolled in this course" });
+      }
+      if (enrollment.accessPaused && !enrollment.isCompleted) {
+        return res
+          .status(403)
+          .json({ error: "Your access is paused until your next instalment is paid" });
       }
 
       // The lesson has to belong to *this* course. Without this check a student
@@ -268,6 +276,7 @@ router.post("/admin/enroll", protect, strictAdminOnly, async (req, res, next) =>
         .status(400)
         .json({ error: "This user is already enrolled in this course" });
     }
+    await courseEnrolled({ user, course, via: "admin" });
 
     res.status(201).json({
       message: `${user.name} has been enrolled successfully`,
