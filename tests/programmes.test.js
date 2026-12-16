@@ -351,3 +351,25 @@ describe("Nudges", () => {
     assert.equal(sent.filter((m) => m.to === "quiet@example.com").length, 1);
   });
 });
+
+describe("Daily job endpoint", () => {
+  it("runs with the right key and refuses without it", async () => {
+    const { dailyJobKey } = await import("../routes/programmes.js");
+    const denied = await request(app).post("/api/programmes/cron/daily");
+    assert.equal(denied.status, 401);
+    const wrong = await request(app).post("/api/programmes/cron/daily").set("x-daily-job-key", "nope");
+    assert.equal(wrong.status, 401);
+    const ok = await request(app).post("/api/programmes/cron/daily").set("x-daily-job-key", dailyJobKey());
+    assert.equal(ok.status, 200);
+    assert.equal(typeof ok.body.nudges, "number");
+  });
+
+  it("matches the key the GitHub workflow computes", async () => {
+    const { dailyJobKey } = await import("../routes/programmes.js");
+    const { execSync } = await import("node:child_process");
+    const shell = execSync(
+      `printf '%s' "${process.env.JWT_SECRET}:soea-daily-job" | sha256sum | cut -d' ' -f1`,
+    ).toString().trim();
+    assert.equal(shell, dailyJobKey());
+  });
+});
