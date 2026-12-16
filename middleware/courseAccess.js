@@ -18,7 +18,10 @@ export async function canAccessCourseContent(req, course) {
   const enrollment = await Enrollment.findOne({
     where: { userId: req.user.id, courseId: course.id },
   });
-  return Boolean(enrollment);
+  if (!enrollment) return false;
+  // A programme learner with an overdue instalment keeps the modules they have
+  // finished; the rest are locked until they pay (services/programmes.js).
+  return !enrollment.accessPaused || enrollment.isCompleted;
 }
 
 /**

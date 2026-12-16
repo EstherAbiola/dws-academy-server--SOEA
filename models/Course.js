@@ -41,6 +41,9 @@ const Course = sequelize.define(
       allowNull: false,
       defaultValue: "NGN",
     },
+    // Which of the 11 programme modules (1-11) this course is, for the hybrid
+    // programmes. Null means the course is sold on its own only.
+    programmeModule: { type: DataTypes.INTEGER, allowNull: true },
   },
   { tableName: "courses", timestamps: true },
 );

@@ -1,0 +1,63 @@
+import { DataTypes } from "sequelize";
+import sequelize from "../config/db.js";
+import User from "./User.js";
+import Programme from "./Programme.js";
+
+/**
+ * One learner's place on a hybrid programme, and where their payments stand.
+ *
+ * status:
+ *   active  - paid up to date (instalments may still be due)
+ *   paused  - an instalment is more than PAUSE_AFTER_DAYS late; unfinished
+ *             programme courses are locked until it is paid
+ *   paid    - paid in full; everything unlocked, nothing more to collect
+ *   cancelled - removed by an admin
+ */
+const ProgrammeEnrollment = sequelize.define(
+  "ProgrammeEnrollment",
+  {
+    id: {
+      type: DataTypes.UUID,
+      defaultValue: DataTypes.UUIDV4,
+      primaryKey: true,
+    },
+    userId: {
+      type: DataTypes.UUID,
+      allowNull: false,
+      references: { model: "users", key: "id" },
+    },
+    programmeId: {
+      type: DataTypes.UUID,
+      allowNull: false,
+      references: { model: "programmes", key: "id" },
+    },
+    intake: { type: DataTypes.STRING, allowNull: false, defaultValue: "" },
+    phone: { type: DataTypes.STRING, allowNull: false, defaultValue: "" },
+    // "full" or "instalment": how they chose to pay.
+    paymentMode: { type: DataTypes.STRING, allowNull: false, defaultValue: "instalment" },
+    status: { type: DataTypes.STRING, allowNull: false, defaultValue: "active" },
+    // Whole naira credited towards the programme price (fees excluded).
+    amountPaid: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    instalmentsPaid: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    startedAt: { type: DataTypes.DATE, allowNull: true },
+    nextDueAt: { type: DataTypes.DATE, allowNull: true },
+    pausedAt: { type: DataTypes.DATE, allowNull: true },
+    paystackCustomerId: { type: DataTypes.STRING, allowNull: false, defaultValue: "" },
+    // "paystack" or "admin" (enrolled by the team for people who paid before).
+    source: { type: DataTypes.STRING, allowNull: false, defaultValue: "paystack" },
+    enrolledBy: { type: DataTypes.UUID, allowNull: true },
+    notes: { type: DataTypes.TEXT, allowNull: false, defaultValue: "" },
+  },
+  {
+    tableName: "programme_enrollments",
+    timestamps: true,
+    indexes: [{ unique: true, fields: ["userId", "programmeId"] }],
+  },
+);
+
+User.hasMany(ProgrammeEnrollment, { foreignKey: "userId", onDelete: "CASCADE" });
+ProgrammeEnrollment.belongsTo(User, { foreignKey: "userId" });
+Programme.hasMany(ProgrammeEnrollment, { foreignKey: "programmeId", onDelete: "CASCADE" });
+ProgrammeEnrollment.belongsTo(Programme, { foreignKey: "programmeId" });
+
+export default ProgrammeEnrollment;

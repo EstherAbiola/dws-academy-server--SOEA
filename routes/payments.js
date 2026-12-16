@@ -8,6 +8,10 @@ import Payment from "../models/Payment.js";
 import User from "../models/User.js";
 import BookPreorder from "../models/BookPreorder.js";
 import { applyPreorderPaystackResult } from "./preorders.js";
+import {
+  handleInvoiceFailed,
+  handleProgrammeCharge,
+} from "../services/programmes.js";
 import { protect, adminOnly } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 import {
@@ -882,11 +886,30 @@ router.post("/webhook", async (req, res, next) => {
           reference: payment.reference,
         });
       } else {
-        paymentLog("warn", "webhook_payment_not_found", {
-          reference: data.reference,
-          paystackStatus: data.status,
-        });
+        // Not a single-course checkout: it may be a hybrid programme payment from
+        // one of the Paystack payment pages, a monthly subscription charge, or a
+        // balance paid from the learner's dashboard.
+        const programmeResult = await handleProgrammeCharge(data);
+        if (programmeResult.handled) {
+          paymentLog("info", "webhook_programme_payment_processed", {
+            reference: data.reference,
+            duplicate: Boolean(programmeResult.duplicate),
+            programmeEnrollmentId: programmeResult.pe?.id,
+            status: programmeResult.pe?.status,
+          });
+        } else {
+          paymentLog("warn", "webhook_payment_not_found", {
+            reference: data.reference,
+            paystackStatus: data.status,
+          });
+        }
       }
+    } else if (event?.event === "invoice.payment_failed") {
+      const failed = await handleInvoiceFailed(event.data);
+      paymentLog("info", "webhook_invoice_failed_processed", {
+        handled: failed.handled,
+        duplicate: Boolean(failed.duplicate),
+      });
     } else {
       paymentLog("info", "webhook_event_ignored", {
         event: event?.event,

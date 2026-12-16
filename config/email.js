@@ -1,6 +1,12 @@
 const RESEND_API_URL = "https://api.resend.com/emails";
-const DEFAULT_FROM = "DWS Academy <no-reply@ternkonnect.com>";
-const BRAND_NAME = "DWS Academy";
+const DEFAULT_FROM = "School of Events Africa <hello@schoolofeventsafrica.com>";
+export const BRAND_NAME = "School of Events Africa";
+// Replies to any email go to the team inbox, and the team gets a short note about
+// every enrolment, payment and paused account (see services/notifications.js).
+export const TEAM_EMAIL = () =>
+  process.env.TEAM_EMAIL?.trim() || "schoolofeventafrica@gmail.com";
+const REPLY_TO = () => process.env.EMAIL_REPLY_TO?.trim() || TEAM_EMAIL();
+export const HELP_LINE = "+234 704 375 7985";
 const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const NAMED_EMAIL_PATTERN = /^.+\s<[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+>$/;
 
@@ -25,7 +31,7 @@ function getFromAddress() {
   return value;
 }
 
-export async function sendEmail({ to, subject, html, from }) {
+export async function sendEmail({ to, subject, html, from, replyTo }) {
   if (!process.env.RESEND_API_KEY) {
     throw new Error("RESEND_API_KEY is not configured");
   }
@@ -39,6 +45,7 @@ export async function sendEmail({ to, subject, html, from }) {
     body: JSON.stringify({
       from: from || getFromAddress(),
       to: [to],
+      reply_to: replyTo || REPLY_TO(),
       subject,
       html,
     }),
@@ -72,7 +79,7 @@ export function appUrl(path = "") {
   return `${baseUrl.replace(/\/$/, "")}${path}`;
 }
 
-function escapeHtml(value = "") {
+export function escapeHtml(value = "") {
   return String(value)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -81,7 +88,7 @@ function escapeHtml(value = "") {
     .replace(/'/g, "&#039;");
 }
 
-function emailLayout({
+export function emailLayout({
   preview,
   eyebrow,
   title,
@@ -111,7 +118,7 @@ function emailLayout({
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
                   <tr>
                     <td>
-                      <div style="display:inline-block;width:44px;height:44px;border-radius:12px;background:#facc15;text-align:center;line-height:44px;font-weight:800;font-size:18px;color:#111111;">D</div>
+                      <div style="display:inline-block;width:44px;height:44px;border-radius:12px;background:#facc15;text-align:center;line-height:44px;font-weight:800;font-size:18px;color:#111111;">S</div>
                     </td>
                     <td align="right" style="font-size:14px;font-weight:700;color:#facc15;letter-spacing:0.02em;">${BRAND_NAME}</td>
                   </tr>
@@ -150,6 +157,7 @@ function emailLayout({
             <tr>
               <td style="padding:22px 32px;background:#fafafa;border-top:1px solid #e4e4e7;">
                 <p style="margin:0 0 8px;font-size:13px;line-height:1.6;color:#71717a;">${escapeHtml(footerNote || "If you did not request this email, you can safely ignore it.")}</p>
+                <p style="margin:0 0 8px;font-size:13px;line-height:1.6;color:#71717a;">Questions? Reply to this email or WhatsApp us on ${HELP_LINE}.</p>
                 <p style="margin:0;font-size:12px;color:#a1a1aa;">Copyright ${currentYear} ${BRAND_NAME}. All rights reserved.</p>
               </td>
             </tr>
@@ -166,12 +174,12 @@ export function verificationEmailTemplate({ name, otp }) {
   const safeOtp = escapeHtml(otp);
 
   return emailLayout({
-    preview: "Use your DWS Academy code to verify your email address.",
+    preview: "Use your School of Events Africa code to verify your email address.",
     eyebrow: "Account verification",
     title: "Confirm your email address",
     body: `
       <p style="margin:0 0 16px;">Hello ${safeName},</p>
-      <p style="margin:0 0 16px;">Welcome to DWS Academy. Enter the code below to verify your email address and activate your account.</p>
+      <p style="margin:0 0 16px;">Welcome to School of Events Africa. Enter the code below to verify your email address and activate your account.</p>
       <p style="margin:0;">This code expires in 15 minutes.</p>
     `,
     secondary: `
@@ -179,7 +187,7 @@ export function verificationEmailTemplate({ name, otp }) {
       <p style="margin:0;font-size:34px;line-height:1.2;font-weight:800;letter-spacing:8px;color:#111111;">${safeOtp}</p>
     `,
     footerNote:
-      "If you did not create a DWS Academy account, you can safely ignore this email.",
+      "If you did not create a School of Events Africa account, you can safely ignore this email.",
   });
 }
 
@@ -188,12 +196,12 @@ export function passwordResetEmailTemplate({ name, otp }) {
   const safeOtp = escapeHtml(otp);
 
   return emailLayout({
-    preview: "Use your DWS Academy reset code to create a new password.",
+    preview: "Use your School of Events Africa reset code to create a new password.",
     eyebrow: "Password reset",
     title: "Reset your password",
     body: `
       <p style="margin:0 0 16px;">Hello ${safeName},</p>
-      <p style="margin:0 0 16px;">We received a request to reset the password for your DWS Academy account. Enter the code below on the reset password page.</p>
+      <p style="margin:0 0 16px;">We received a request to reset the password for your School of Events Africa account. Enter the code below on the reset password page.</p>
       <p style="margin:0;">This code expires in 10 minutes.</p>
     `,
     secondary: `
@@ -212,12 +220,12 @@ export function adminInviteEmailTemplate({ name, inviterName, link }) {
 
   return emailLayout({
     preview:
-      "You have been invited to join DWS Academy as an administrator.",
+      "You have been invited to join School of Events Africa as an administrator.",
     eyebrow: "Admin invitation",
     title: "You are invited to become an admin",
     body: `
       <p style="margin:0 0 16px;">Hello ${safeName},</p>
-      <p style="margin:0 0 16px;">${safeInviterName} has invited you to join DWS Academy as an administrator. Once your password is created, you will be able to manage courses and support learners from the admin dashboard.</p>
+      <p style="margin:0 0 16px;">${safeInviterName} has invited you to join School of Events Africa as an administrator. Once your password is created, you will be able to manage courses and support learners from the admin dashboard.</p>
       <p style="margin:0;">For your security, this invitation expires in 7 days.</p>
     `,
     action: {

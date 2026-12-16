@@ -81,7 +81,7 @@ async function sendVerificationEmail(user) {
 
   const emailResult = await sendEmail({
     to: user.email,
-    subject: "Verify your DWS Academy account",
+    subject: "Verify your School of Events Africa account",
     html: verificationEmailTemplate({ name: user.name, otp }),
   });
 
@@ -95,7 +95,7 @@ async function sendVerificationEmail(user) {
 async function sendPasswordResetEmail(user, otp) {
   await sendEmail({
     to: user.email,
-    subject: "Your DWS Academy password reset code",
+    subject: "Your School of Events Africa password reset code",
     html: passwordResetEmailTemplate({ name: user.name, otp }),
   });
 }

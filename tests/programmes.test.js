@@ -1,0 +1,353 @@
+import { before, after, beforeEach, describe, it, mock } from "node:test";
+import assert from "node:assert/strict";
+import crypto from "crypto";
+import request from "supertest";
+import * as realEmail from "../config/email.js";
+
+// Capture emails instead of sending them.
+const sent = [];
+mock.module("../config/email.js", {
+  namedExports: {
+    ...realEmail,
+    sendEmail: async (msg) => {
+      sent.push(msg);
+      return { id: "test" };
+    },
+  },
+});
+
+// Paystack stand-in: verify returns whatever the test registered for a reference.
+const transactions = new Map();
+const initialized = [];
+const disabled = [];
+mock.module("../config/paystack.js", {
+  namedExports: {
+    getPaystackSecretKey: () => process.env.PAYSTACK_SECRET_KEY,
+    initializePaystackTransaction: async (payload) => {
+      initialized.push(payload);
+      return { authorization_url: `https://checkout.paystack.com/${payload.reference}`, reference: payload.reference };
+    },
+    verifyPaystackTransaction: async (reference) => {
+      if (!transactions.has(reference)) throw new Error("Transaction not found");
+      return transactions.get(reference);
+    },
+    listCustomerSubscriptions: async () => [
+      { subscription_code: "SUB_1", email_token: "tok", status: "active", amount: 16666700 },
+    ],
+    disableSubscription: async (code, token) => {
+      disabled.push({ code, token });
+      return {};
+    },
+  },
+});
+
+const { setupTestDb, closeTestDb, app } = await import("./helpers/db.js");
+const { createUser, createCourse, createModule, createLesson, signTokenFor } = await import(
+  "./helpers/factories.js"
+);
+const Enrollment = (await import("../models/Enrollment.js")).default;
+const User = (await import("../models/User.js")).default;
+const ProgrammeEnrollment = (await import("../models/ProgrammeEnrollment.js")).default;
+const ProgrammePayment = (await import("../models/ProgrammePayment.js")).default;
+const { ensureProgrammes, addMonths, classifyCharge } = await import("../services/programmes.js");
+const { runDailyJob } = await import("../services/dailyJob.js");
+
+const courses = [];
+let admin;
+let adminToken;
+
+before(async () => {
+  await setupTestDb();
+  await ensureProgrammes();
+  admin = await createUser({ role: "super-admin" });
+  adminToken = signTokenFor(admin);
+  for (let n = 1; n <= 11; n += 1) {
+    const course = await createCourse({ title: `Module ${n} course`, programmeModule: n, createdBy: admin.id });
+    const mod = await createModule(course);
+    await createLesson(mod);
+    courses.push(course);
+  }
+});
+
+after(async () => {
+  await closeTestDb();
+});
+
+beforeEach(() => {
+  sent.length = 0;
+});
+
+let refCounter = 0;
+function charge({ email, amount, page, plan, reference, paidAt }) {
+  const ref = reference || `T${Date.now()}${refCounter++}`;
+  const data = {
+    id: refCounter,
+    status: "success",
+    reference: ref,
+    amount: amount * 100,
+    currency: "NGN",
+    channel: "card",
+    paid_at: (paidAt || new Date()).toISOString(),
+    customer: { id: 555, email, first_name: "Ada", last_name: "Obi", phone: "" },
+    plan: plan ? { plan_code: plan } : {},
+    metadata: page ? { referrer: `https://paystack.shop/pay/${page}` } : {},
+  };
+  transactions.set(ref, data);
+  return data;
+}
+
+async function webhook(event, data) {
+  const body = { event, data };
+  return request(app)
+    .post("/api/payments/webhook")
+    .set("x-paystack-signature", crypto.createHmac("sha512", process.env.PAYSTACK_SECRET_KEY).update(JSON.stringify(body)).digest("hex"))
+    .send(body);
+}
+
+async function openModules(email) {
+  const user = await User.findOne({ where: { email } });
+  const rows = await Enrollment.findAll({ where: { userId: user.id } });
+  const byId = new Map(courses.map((c) => [c.id, c.programmeModule]));
+  return rows.map((r) => byId.get(r.courseId)).sort((a, b) => a - b);
+}
+
+describe("Programmes: recognising Paystack charges", () => {
+  it("tells the pages apart even though one slug starts with the other", async () => {
+    const programmes = await ensureProgrammes();
+    const full = classifyCharge({ amount: 35000000, metadata: { referrer: "https://paystack.shop/pay/schoolofeventsafrica35" } }, programmes);
+    const monthly = classifyCharge({ amount: 17500000, metadata: { referrer: "https://paystack.shop/pay/schoolofeventsafrica350in" } }, programmes);
+    assert.equal(full.kind, "full");
+    assert.equal(full.programme.slug, "hybrid-3-month");
+    assert.equal(monthly.kind, "instalment");
+    assert.equal(monthly.programme.slug, "hybrid-3-month");
+  });
+
+  it("ignores a charge that isn't a programme payment", async () => {
+    const programmes = await ensureProgrammes();
+    assert.equal(classifyCharge({ amount: 3000000, metadata: {} }, programmes), null);
+  });
+});
+
+describe("Programmes: paying in full", () => {
+  it("creates the account, unlocks all 11 modules and sends the welcome email", async () => {
+    const email = "full.payer@example.com";
+    const data = charge({ email, amount: 500000, page: "schoolofeventsafrica50" });
+    const res = await webhook("charge.success", data);
+    assert.equal(res.status, 200);
+
+    const user = await User.findOne({ where: { email } });
+    assert.ok(user, "account created from the payment email");
+    assert.equal(user.emailVerified, true);
+    const pe = await ProgrammeEnrollment.findOne({ where: { userId: user.id } });
+    assert.equal(pe.status, "paid");
+    assert.equal(pe.paymentMode, "full");
+    assert.deepEqual(await openModules(email), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+
+    const welcome = sent.find((m) => m.to === email);
+    assert.match(welcome.subject, /Welcome to the Professional Year/);
+    assert.match(welcome.html, /Forgot password/);
+    assert.match(welcome.html, /I9JXZL1I00G1o5ThoXJA6L/, "Inner Circle link included");
+    assert.ok(sent.some((m) => m.to === "schoolofeventafrica@gmail.com"), "team copy sent");
+  });
+
+  it("counts a webhook delivered twice only once", async () => {
+    const email = "twice@example.com";
+    const data = charge({ email, amount: 350000, page: "schoolofeventsafrica35" });
+    await webhook("charge.success", data);
+    await webhook("charge.success", data);
+    const user = await User.findOne({ where: { email } });
+    const pe = await ProgrammeEnrollment.findOne({ where: { userId: user.id } });
+    assert.equal(pe.amountPaid, 350000);
+    assert.equal(await ProgrammePayment.count({ where: { programmeEnrollmentId: pe.id } }), 1);
+  });
+});
+
+describe("Programmes: monthly instalments", () => {
+  it("unlocks modules block by block for the ₦500k plan, then stops the subscription", async () => {
+    const email = "monthly500@example.com";
+    await webhook("charge.success", charge({ email, amount: 166667, plan: "PLN_500" }));
+    const user = await User.findOne({ where: { email } });
+    let pe = await ProgrammeEnrollment.findOne({ where: { userId: user.id } });
+    assert.equal(pe.instalmentsPaid, 1);
+    assert.equal(pe.status, "active");
+    assert.equal(
+      new Date(pe.nextDueAt).toISOString(),
+      addMonths(pe.startedAt, 1).toISOString(),
+      "next instalment due a month after the first",
+    );
+    assert.deepEqual(await openModules(email), [1, 2, 3]);
+
+    await webhook("charge.success", charge({ email, amount: 166667, plan: "PLN_500" }));
+    pe = await pe.reload();
+    assert.equal(pe.instalmentsPaid, 2);
+    assert.equal(pe.status, "active");
+    assert.deepEqual(await openModules(email), [1, 2, 3, 4, 5, 6, 7]);
+    assert.match(sent.filter((m) => m.to === email).at(-1).subject, /Payment received/);
+
+    await webhook("charge.success", charge({ email, amount: 166667, plan: "PLN_500" }));
+    pe = await pe.reload();
+    assert.equal(pe.status, "paid");
+    assert.equal(pe.nextDueAt, null);
+    assert.deepEqual(await openModules(email), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
+  it("opens Modules 1–5 after the first ₦175,000 on the 3-month plan", async () => {
+    const email = "monthly350@example.com";
+    await webhook("charge.success", charge({ email, amount: 175000, page: "schoolofeventsafrica350in" }));
+    assert.deepEqual(await openModules(email), [1, 2, 3, 4, 5]);
+    const user = await User.findOne({ where: { email } });
+    const pe = await ProgrammeEnrollment.findOne({ where: { userId: user.id } });
+    assert.equal(pe.status, "active");
+    assert.ok(pe.nextDueAt > new Date());
+  });
+});
+
+describe("Programmes: missed payments", () => {
+  it("reminds, then pauses unfinished modules 3 days after the due date, then restores on payment", async () => {
+    const email = "late@example.com";
+    await webhook("charge.success", charge({ email, amount: 175000, page: "schoolofeventsafrica350in" }));
+    const user = await User.findOne({ where: { email } });
+    const pe = await ProgrammeEnrollment.findOne({ where: { userId: user.id } });
+    const token = signTokenFor(user);
+
+    // Finish Module 1, so it should stay open while paused.
+    const finished = await Enrollment.findOne({ where: { userId: user.id, courseId: courses[0].id } });
+    await finished.update({ isCompleted: true, completedAt: new Date() });
+
+    const due = new Date(pe.nextDueAt);
+    const day = 86400000;
+
+    sent.length = 0;
+    let counts = await runDailyJob(new Date(due.getTime() - 2 * day));
+    assert.equal(counts.dueSoon >= 1, true);
+    assert.ok(sent.some((m) => m.to === email && /Reminder/.test(m.subject)));
+    counts = await runDailyJob(new Date(due.getTime() - 2 * day));
+    assert.equal(sent.filter((m) => m.to === email && /Reminder/.test(m.subject)).length, 1, "reminder sent only once");
+
+    await runDailyJob(new Date(due.getTime() + 1 * day + 3600000));
+    assert.ok(sent.some((m) => m.to === email && /overdue/i.test(m.subject)));
+
+    await runDailyJob(new Date(due.getTime() + 3 * day + 3600000));
+    await pe.reload();
+    assert.equal(pe.status, "paused");
+    assert.ok(sent.some((m) => m.to === email && /paused/i.test(m.subject)));
+
+    const lesson = await (await import("../models/Lesson.js")).default.findOne({
+      include: [{ model: (await import("../models/Module.js")).default, where: { courseId: courses[1].id } }],
+    });
+    const blocked = await request(app)
+      .post(`/api/enrollments/${courses[1].id}/lessons/${lesson.id}/complete`)
+      .set("Authorization", `Bearer ${token}`);
+    assert.equal(blocked.status, 403, "unfinished module locked while paused");
+
+    const course1 = await request(app).get(`/api/courses/${courses[0].id}`).set("Authorization", `Bearer ${token}`);
+    const course2 = await request(app).get(`/api/courses/${courses[1].id}`).set("Authorization", `Bearer ${token}`);
+    assert.notDeepEqual(JSON.stringify(course1.body).includes("example.com/video.mp4"), false, "finished module still open");
+    assert.equal(JSON.stringify(course2.body).includes("example.com/video.mp4"), false, "paused module hides its lessons");
+
+    // Paying the second instalment restores everything.
+    await webhook("charge.success", charge({ email, amount: 175000, page: "schoolofeventsafrica350in" }));
+    await pe.reload();
+    assert.equal(pe.status, "paid");
+    assert.equal(await Enrollment.count({ where: { userId: user.id, accessPaused: true } }), 0);
+  });
+
+  it("emails the learner when Paystack can't charge their card", async () => {
+    const email = "declined@example.com";
+    await webhook("charge.success", charge({ email, amount: 166667, page: "schoolofeventsafrica500in" }));
+    sent.length = 0;
+    const res = await webhook("invoice.payment_failed", {
+      invoice_code: "INV_1",
+      amount: 16666700,
+      customer: { email },
+    });
+    assert.equal(res.status, 200);
+    assert.ok(sent.some((m) => m.to === email && /didn't go through/.test(m.subject)));
+  });
+});
+
+describe("Programmes: paying from the dashboard", () => {
+  it("lets a learner clear the balance early and stops their subscription", async () => {
+    const email = "early@example.com";
+    await webhook("charge.success", charge({ email, amount: 166667, page: "schoolofeventsafrica500in" }));
+    const user = await User.findOne({ where: { email } });
+    const token = signTokenFor(user);
+
+    const mine = await request(app).get("/api/programmes/my").set("Authorization", `Bearer ${token}`);
+    assert.equal(mine.status, 200);
+    const summary = mine.body.enrolments[0];
+    assert.equal(summary.balance, 333333);
+    assert.equal(summary.modules.filter((m) => m.unlocked).length, 3);
+
+    const start = await request(app)
+      .post(`/api/programmes/my/${summary.id}/pay`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ which: "balance" });
+    assert.equal(start.status, 200);
+    assert.equal(initialized.at(-1).amount, 333333 * 100);
+
+    disabled.length = 0;
+    await webhook("charge.success", charge({ email, amount: 333333, reference: start.body.reference }));
+    const pe = await ProgrammeEnrollment.findByPk(summary.id);
+    assert.equal(pe.status, "paid");
+    assert.equal(disabled.length, 1, "monthly subscription stopped");
+
+    const verify = await request(app)
+      .get(`/api/programmes/verify/${start.body.reference}`)
+      .set("Authorization", `Bearer ${token}`);
+    assert.equal(verify.body.status, "success");
+  });
+});
+
+describe("Programmes: admin", () => {
+  it("enrols someone who paid before, with the modules their payment covers", async () => {
+    const res = await request(app)
+      .post("/api/programmes/admin/learners")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        name: "Past Payer",
+        email: "past.payer@example.com",
+        phone: "+2348000000000",
+        programmeSlug: "professional-year",
+        amountPaid: 200000,
+      });
+    assert.equal(res.status, 201);
+    assert.equal(res.body.accountCreated, true);
+    assert.deepEqual(await openModules("past.payer@example.com"), [1, 2, 3]);
+    assert.ok(sent.some((m) => m.to === "past.payer@example.com" && /Welcome/.test(m.subject)));
+
+    const list = await request(app).get("/api/programmes/admin/learners").set("Authorization", `Bearer ${adminToken}`);
+    assert.equal(list.status, 200);
+    assert.ok(list.body.learners.some((l) => l.user.email === "past.payer@example.com"));
+  });
+
+  it("does not let a learner use the admin routes", async () => {
+    const learner = await createUser();
+    const res = await request(app)
+      .post("/api/programmes/admin/learners")
+      .set("Authorization", `Bearer ${signTokenFor(learner)}`)
+      .send({ name: "x", email: "x@example.com", programmeSlug: "professional-year", amountPaid: 1 });
+    assert.equal(res.status, 403);
+  });
+
+  it("lists the plans and their Paystack links publicly", async () => {
+    const res = await request(app).get("/api/programmes");
+    assert.equal(res.status, 200);
+    const year = res.body.programmes.find((p) => p.slug === "professional-year");
+    assert.equal(year.payMonthlyUrl, "https://paystack.shop/pay/schoolofeventsafrica500in");
+    assert.equal(year.payInFullUrl, "https://paystack.shop/pay/schoolofeventsafrica50");
+  });
+});
+
+describe("Nudges", () => {
+  it("nudges a learner who hasn't logged in for 3 days, once", async () => {
+    const learner = await createUser({ email: "quiet@example.com" });
+    const course = await createCourse({ title: "Solo course" });
+    await Enrollment.create({ userId: learner.id, courseId: course.id });
+    await learner.update({ lastActiveAt: new Date(Date.now() - 4 * 86400000) });
+    sent.length = 0;
+    await runDailyJob(new Date());
+    await runDailyJob(new Date());
+    assert.equal(sent.filter((m) => m.to === "quiet@example.com").length, 1);
+  });
+});

@@ -1,0 +1,312 @@
+import {
+  appUrl,
+  BRAND_NAME,
+  emailLayout,
+  escapeHtml,
+  sendEmail,
+  TEAM_EMAIL,
+} from "../config/email.js";
+
+/**
+ * Every email the school sends about enrolment, payments and progress.
+ *
+ * Sending never breaks the request or job that triggered it: a failure is logged
+ * and the work carries on, since a payment that went through must still unlock
+ * the learner's modules even if the email service is down.
+ */
+
+const naira = (amount) =>
+  `₦${Math.round(Number(amount) || 0).toLocaleString("en-NG")}`;
+
+const date = (value) =>
+  value
+    ? new Intl.DateTimeFormat("en-GB", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+        timeZone: "Africa/Lagos",
+      }).format(new Date(value))
+    : "";
+
+const firstName = (user) => escapeHtml(String(user?.name || "").split(" ")[0] || "there");
+
+const p = (html) => `<p style="margin:0 0 16px;">${html}</p>`;
+
+function table(rows) {
+  const cells = rows
+    .map(
+      ([label, value], i) => `<tr>
+        <td style="padding:12px 14px;background:#fafafa;color:#71717a;font-size:13px;${i ? "border-top:1px solid #e4e4e7;" : ""}">${escapeHtml(label)}</td>
+        <td align="right" style="padding:12px 14px;color:#111111;font-weight:600;${i ? "border-top:1px solid #e4e4e7;" : ""}">${escapeHtml(value)}</td>
+      </tr>`,
+    )
+    .join("");
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 20px;border-collapse:collapse;border:1px solid #e4e4e7;border-radius:12px;overflow:hidden;">${cells}</table>`;
+}
+
+function moduleList(modules) {
+  const items = modules
+    .map((m) => `<li style="margin:0 0 6px;">Module ${m.number}: ${escapeHtml(m.title)}</li>`)
+    .join("");
+  return `<ul style="margin:0 0 16px;padding-left:20px;">${items}</ul>`;
+}
+
+function scheduleRows(summary) {
+  return summary.schedule.map((s) => [
+    `Instalment ${s.number} · ${naira(s.amount)}`,
+    s.paid ? "Paid" : s.dueAt ? `Due ${date(s.dueAt)}` : "Due monthly",
+  ]);
+}
+
+function innerCircle(summary) {
+  return `<p style="margin:0 0 6px;font-weight:700;color:#111111;">Join the Inner Circle</p>
+    <p style="margin:0 0 10px;">Our private WhatsApp community for programme learners: updates, mentorship and support.</p>
+    <a href="${escapeHtml(summary.innerCircleUrl)}" style="color:#a16207;font-weight:700;">Join the Inner Circle community</a>`;
+}
+
+async function safeSend({ to, subject, html, kind }) {
+  if (!to) return { skipped: true };
+  try {
+    return await sendEmail({ to, subject, html });
+  } catch (err) {
+    console.error(
+      JSON.stringify({ scope: "email", event: "send_failed", kind, to, message: err?.message }),
+    );
+    return { failed: true };
+  }
+}
+
+const dashboard = () => appUrl("/my-programme");
+
+// ── Programme emails ─────────────────────────────────────────────────────────
+
+export async function programmeWelcome({ user, programme, pe, summary, amount, accountCreated }) {
+  const open = summary.modules.filter((m) => m.unlocked);
+  const passwordNote = accountCreated
+    ? p(
+        `We've made your account with this email address. To sign in for the first time, go to <a href="${escapeHtml(appUrl("/forgot-password"))}" style="color:#a16207;font-weight:700;">Forgot password</a>, enter <strong>${escapeHtml(user.email)}</strong> and choose your own password.`,
+      )
+    : "";
+  const html = emailLayout({
+    preview: `You're enrolled on the ${programme.name}.`,
+    eyebrow: "Welcome to the programme",
+    title: `You're in, ${String(user.name || "").split(" ")[0] || "welcome"}!`,
+    body: `
+      ${p(`Hi ${firstName(user)}, we've received your payment of <strong>${naira(amount)}</strong>. You're now enrolled on the <strong>${escapeHtml(programme.name)}</strong>${pe.intake ? `, ${escapeHtml(pe.intake)}` : ""}.`)}
+      ${passwordNote}
+      ${table([
+        ["Programme", programme.name],
+        ["Paid so far", `${naira(summary.amountPaid)} of ${naira(programme.price)}`],
+        ...(summary.status === "paid" ? [] : scheduleRows(summary)),
+      ])}
+      ${open.length ? p("These modules are open for you now:") + moduleList(open) : ""}
+      ${summary.status === "paid" ? p("You've paid in full, so every module is open.") : p("The rest unlock as each instalment comes in. If you're paying monthly by card, Paystack charges it automatically, and we'll remind you a few days before.")}
+      ${p("Live classes, mentorship sessions and town halls will be added to your calendar once they're scheduled.")}
+    `,
+    action: { href: dashboard(), label: "Go to my programme" },
+    secondary: innerCircle(summary),
+    footerNote: `You're receiving this because you enrolled with ${BRAND_NAME}.`,
+  });
+  return safeSend({
+    to: user.email,
+    subject: `Welcome to the ${programme.name}`,
+    html,
+    kind: "programme_welcome",
+  });
+}
+
+export async function programmePaymentReceived({ user, programme, summary, amount, result }) {
+  const opened = summary.modules.filter((m) => result.newModules.includes(m.number));
+  const html = emailLayout({
+    preview: `Payment of ${naira(amount)} received.`,
+    eyebrow: "Payment received",
+    title: result.fullyPaid ? "You've paid in full" : "Thanks, your payment is in",
+    body: `
+      ${p(`Hi ${firstName(user)}, we've received <strong>${naira(amount)}</strong> for the ${escapeHtml(programme.name)}.`)}
+      ${result.resumed ? p("Your access is back on, and everything you'd done is still there.") : ""}
+      ${table([
+        ["Paid so far", `${naira(summary.amountPaid)} of ${naira(programme.price)}`],
+        ...(result.fullyPaid
+          ? [["Balance", naira(0)]]
+          : [["Next payment", `${naira(summary.nextAmountDue)} by ${date(summary.nextDueAt)}`]]),
+      ])}
+      ${opened.length ? p("Newly unlocked for you:") + moduleList(opened) : ""}
+      ${result.fullyPaid ? p("Every module is now open. There's nothing more to pay.") : ""}
+    `,
+    action: { href: dashboard(), label: "Continue learning" },
+    footerNote: "Keep this email as your receipt.",
+  });
+  return safeSend({
+    to: user.email,
+    subject: result.fullyPaid
+      ? `Paid in full: ${programme.name}`
+      : `Payment received: ${naira(amount)}`,
+    html,
+    kind: "programme_payment",
+  });
+}
+
+export async function programmeDueSoon({ user, programme, pe, summary }) {
+  const auto = pe.paymentMode === "instalment";
+  const next = summary.schedule.find((s) => !s.paid);
+  const unlocks = next?.unlocks?.length ? `Modules ${next.unlocks[0]}–${next.unlocks[next.unlocks.length - 1]}` : "";
+  const html = emailLayout({
+    preview: `${naira(summary.nextAmountDue)} is due on ${date(summary.nextDueAt)}.`,
+    eyebrow: "Payment reminder",
+    title: `Your next instalment is due on ${date(summary.nextDueAt)}`,
+    body: `
+      ${p(`Hi ${firstName(user)}, a quick reminder that <strong>${naira(summary.nextAmountDue)}</strong> for the ${escapeHtml(programme.name)} is due on <strong>${date(summary.nextDueAt)}</strong>.${unlocks ? ` It unlocks ${unlocks}.` : ""}`)}
+      ${auto ? p("If you're paying monthly by card, Paystack will charge it automatically, so please make sure the card has enough funds. You can also pay it now from your dashboard.") : p("You can pay it now from your dashboard.")}
+      ${p(`If it's still unpaid ${summary.pauseAfterDays} days after the due date, your lessons pause until it's paid. Your progress is always saved.`)}
+    `,
+    action: { href: dashboard(), label: `Pay ${naira(summary.nextAmountDue)}` },
+  });
+  return safeSend({
+    to: user.email,
+    subject: `Reminder: ${naira(summary.nextAmountDue)} due on ${date(summary.nextDueAt)}`,
+    html,
+    kind: "programme_due_soon",
+  });
+}
+
+export async function programmeOverdue({ user, programme, summary }) {
+  const html = emailLayout({
+    preview: "We haven't received your instalment yet.",
+    eyebrow: "Payment overdue",
+    title: "Your instalment hasn't come through",
+    body: `
+      ${p(`Hi ${firstName(user)}, your instalment of <strong>${naira(summary.nextAmountDue)}</strong> for the ${escapeHtml(programme.name)} was due on ${date(summary.nextDueAt)}, and we haven't received it yet.`)}
+      ${p(`Please pay it from your dashboard within the next couple of days. If it's still unpaid ${summary.pauseAfterDays} days after the due date, your lessons will pause until it's paid.`)}
+      ${p("If something's wrong, just reply to this email and we'll help.")}
+    `,
+    action: { href: dashboard(), label: `Pay ${naira(summary.nextAmountDue)}` },
+  });
+  return safeSend({
+    to: user.email,
+    subject: "Your instalment is overdue",
+    html,
+    kind: "programme_overdue",
+  });
+}
+
+export async function programmePaymentFailed({ user, programme, summary }) {
+  const html = emailLayout({
+    preview: "Your card payment didn't go through.",
+    eyebrow: "Payment didn't go through",
+    title: "We couldn't charge your card",
+    body: `
+      ${p(`Hi ${firstName(user)}, Paystack tried to charge your monthly instalment for the ${escapeHtml(programme.name)}, but the payment didn't go through. Paystack won't try again by itself.`)}
+      ${p(`Please pay <strong>${naira(summary.nextAmountDue)}</strong> from your dashboard. You can use a card, bank transfer or USSD there.`)}
+      ${p(`If it's still unpaid ${summary.pauseAfterDays} days after the due date, your lessons will pause until it's paid.`)}
+    `,
+    action: { href: dashboard(), label: `Pay ${naira(summary.nextAmountDue)}` },
+  });
+  return safeSend({
+    to: user.email,
+    subject: "Your instalment payment didn't go through",
+    html,
+    kind: "programme_payment_failed",
+  });
+}
+
+export async function programmePaused({ user, programme, summary }) {
+  const html = emailLayout({
+    preview: "Your lessons are paused until your instalment is paid.",
+    eyebrow: "Access paused",
+    title: "Your lessons are paused",
+    body: `
+      ${p(`Hi ${firstName(user)}, your instalment of <strong>${naira(summary.nextAmountDue)}</strong> was due on ${date(summary.nextDueAt)} and is still unpaid, so we've paused your lessons for now.`)}
+      ${p("Everything you've done is saved, and modules you've already finished stay open. As soon as the payment comes in, everything comes back.")}
+      ${p("If you need help, reply to this email and we'll work it out with you.")}
+    `,
+    action: { href: dashboard(), label: `Pay ${naira(summary.nextAmountDue)} now` },
+  });
+  return safeSend({
+    to: user.email,
+    subject: "Your lessons are paused",
+    html,
+    kind: "programme_paused",
+  });
+}
+
+// ── Course emails (everyone) ─────────────────────────────────────────────────
+
+export async function courseEnrolled({ user, course, via = "self" }) {
+  const html = emailLayout({
+    preview: `You're enrolled in ${course.title}.`,
+    eyebrow: "You're enrolled",
+    title: `You're enrolled in ${course.title}`,
+    body: `
+      ${p(`Hi ${firstName(user)}, ${via === "admin" ? "our team has enrolled you in" : "you've enrolled in"} <strong>${escapeHtml(course.title)}</strong>. It's waiting for you in My Learning.`)}
+      ${p("Learn at your own pace, and come back any time. We'll check in now and then to see how you're getting on.")}
+    `,
+    action: { href: appUrl(`/learn/${course.id}`), label: "Start learning" },
+  });
+  return safeSend({
+    to: user.email,
+    subject: `You're enrolled: ${course.title}`,
+    html,
+    kind: "course_enrolled",
+  });
+}
+
+export async function courseCompleted({ user, course, nextCourse }) {
+  const html = emailLayout({
+    preview: `Well done on finishing ${course.title}!`,
+    eyebrow: "Module complete",
+    title: `Well done, ${String(user.name || "").split(" ")[0] || "you did it"}!`,
+    body: `
+      ${p(`You've finished <strong>${escapeHtml(course.title)}</strong>. That's a real step forward, and your certificate is ready.`)}
+      ${nextCourse ? p(`Keep the momentum going: <strong>${escapeHtml(nextCourse.title)}</strong> is next.`) : ""}
+    `,
+    action: nextCourse
+      ? { href: appUrl(`/learn/${nextCourse.id}`), label: "Start the next module" }
+      : { href: appUrl(`/certificate/${course.id}`), label: "See my certificate" },
+    secondary: nextCourse
+      ? `<a href="${escapeHtml(appUrl(`/certificate/${course.id}`))}" style="color:#a16207;font-weight:700;">See my certificate</a>`
+      : undefined,
+  });
+  return safeSend({
+    to: user.email,
+    subject: `Well done! You finished ${course.title}`,
+    html,
+    kind: "course_completed",
+  });
+}
+
+export async function inactivityNudge({ user, days, course }) {
+  const html = emailLayout({
+    preview: "Your next lesson is waiting.",
+    eyebrow: "We miss you",
+    title: days >= 7 ? "It's been a week. Let's pick up where you left off" : "Your next lesson is waiting",
+    body: `
+      ${p(`Hi ${firstName(user)}, it's been ${days} days since you last logged in.${course ? ` You're part-way through <strong>${escapeHtml(course.title)}</strong>.` : ""}`)}
+      ${p(days >= 7 ? "Even 15 minutes today keeps you moving. Small, steady steps are how our best learners finish." : "Fifteen minutes is enough for a lesson. Jump back in while it's fresh.")}
+    `,
+    action: {
+      href: course ? appUrl(`/learn/${course.id}`) : appUrl("/my-learning"),
+      label: "Continue learning",
+    },
+    footerNote: `You're receiving this because you're learning with ${BRAND_NAME}.`,
+  });
+  return safeSend({
+    to: user.email,
+    subject: days >= 7 ? "Let's get you back on track" : "Your next lesson is waiting",
+    html,
+    kind: `nudge_${days}`,
+  });
+}
+
+// ── Team notes ───────────────────────────────────────────────────────────────
+
+export async function teamNote({ subject, lines }) {
+  const html = emailLayout({
+    preview: lines[0] || subject,
+    eyebrow: "Team update",
+    title: subject,
+    body: lines.map((line) => p(escapeHtml(line))).join(""),
+    action: { href: appUrl("/dashboard/programme-learners"), label: "Open programme learners" },
+    footerNote: "Sent automatically by the website.",
+  });
+  return safeSend({ to: TEAM_EMAIL(), subject: `[SOEA] ${subject}`, html, kind: "team_note" });
+}

@@ -294,7 +294,7 @@ router.post("/instructors/invite", protect, superAdminOnly, async (req, res, nex
 
     await sendEmail({
       to: admin.email,
-      subject: "You have been invited to become a DWS Academy admin",
+      subject: "You have been invited to become a School of Events Africa admin",
       html: adminInviteEmailTemplate({
         name: admin.name,
         inviterName: inviter?.name || "A super admin",
