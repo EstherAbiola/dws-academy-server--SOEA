@@ -1,4 +1,5 @@
 import express from "express";
+import crypto from "crypto";
 import { Op } from "sequelize";
 import User from "../models/User.js";
 import Course from "../models/Course.js";
@@ -328,6 +329,36 @@ router.put("/admin/modules", protect, strictAdminOnly, async (req, res, next) =>
     for (const pe of enrolments) await syncProgrammeAccess(pe, pe.Programme);
 
     res.json({ id: course.id, programmeModule: course.programmeModule });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * The key the daily GitHub Actions schedule sends. It is derived from JWT_SECRET,
+ * which both the server and the workflow already have, so no new secret is needed
+ * and the key never appears in the repository.
+ */
+export function dailyJobKey() {
+  return crypto
+    .createHash("sha256")
+    .update(`${process.env.JWT_SECRET || ""}:soea-daily-job`)
+    .digest("hex");
+}
+
+// POST /api/programmes/cron/daily — called once a day by .github/workflows/daily-job.yml
+router.post("/cron/daily", async (req, res, next) => {
+  try {
+    const given = String(req.headers["x-daily-job-key"] || "");
+    const expected = dailyJobKey();
+    if (
+      !process.env.JWT_SECRET ||
+      given.length !== expected.length ||
+      !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected))
+    ) {
+      return res.status(401).json({ error: "Not allowed" });
+    }
+    res.json(await runDailyJob(new Date()));
   } catch (err) {
     next(err);
   }

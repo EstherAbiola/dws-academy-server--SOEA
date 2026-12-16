@@ -1,0 +1,23 @@
+name: Daily reminders
+
+# Payment reminders, overdue notices, pausing access for missed instalments and
+# "we miss you" nudges (services/dailyJob.js). Runs on GitHub's schedule because the
+# AWS user that deploys the server is not allowed to create AWS schedules.
+on:
+  schedule:
+    # 08:07 UTC is 09:07 in Lagos.
+    - cron: "7 8 * * *"
+  workflow_dispatch: {}
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run the daily job on the live server
+        env:
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          API_URL: https://pi45u91rcg.execute-api.eu-north-1.amazonaws.com
+        run: |
+          KEY=$(printf '%s' "${JWT_SECRET}:soea-daily-job" | sha256sum | cut -d' ' -f1)
+          curl --fail-with-body -sS -X POST "$API_URL/api/programmes/cron/daily" \
+            -H "x-daily-job-key: $KEY" -H "Content-Type: application/json"
