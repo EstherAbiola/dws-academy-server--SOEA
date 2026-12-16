@@ -4,7 +4,7 @@ export const BRAND_NAME = "School of Events Africa";
 // Replies to any email go to the team inbox, and the team gets a short note about
 // every enrolment, payment and paused account (see services/notifications.js).
 export const TEAM_EMAIL = () =>
-  process.env.TEAM_EMAIL?.trim() || "schoolofeventafrica@gmail.com";
+  process.env.TEAM_EMAIL?.trim() || "schoolofeventsafrica@gmail.com";
 const REPLY_TO = () => process.env.EMAIL_REPLY_TO?.trim() || TEAM_EMAIL();
 export const HELP_LINE = "+234 704 375 7985";
 const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;

@@ -147,7 +147,7 @@ describe("Programmes: paying in full", () => {
     assert.match(welcome.subject, /Welcome to the Professional Year/);
     assert.match(welcome.html, /Forgot password/);
     assert.match(welcome.html, /I9JXZL1I00G1o5ThoXJA6L/, "Inner Circle link included");
-    assert.ok(sent.some((m) => m.to === "schoolofeventafrica@gmail.com"), "team copy sent");
+    assert.ok(sent.some((m) => m.to === "schoolofeventsafrica@gmail.com"), "team copy sent");
   });
 
   it("counts a webhook delivered twice only once", async () => {
