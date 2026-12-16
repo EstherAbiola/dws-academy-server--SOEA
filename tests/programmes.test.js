@@ -321,6 +321,40 @@ describe("Programmes: admin", () => {
     assert.ok(list.body.learners.some((l) => l.user.email === "past.payer@example.com"));
   });
 
+  it("lets the team open modules by hand for a part-payer, with no reminders or pausing", async () => {
+    const email = "part.payer@example.com";
+    const res = await request(app)
+      .post("/api/programmes/admin/learners")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        name: "Part Payer",
+        email,
+        programmeSlug: "hybrid-3-month",
+        amountPaid: 150000,
+        instalmentsGranted: 1,
+        manualBilling: true,
+        paidAt: "2026-10-01",
+      });
+    assert.equal(res.status, 201);
+    assert.deepEqual(await openModules(email), [1, 2, 3, 4, 5]);
+    const pe = await ProgrammeEnrollment.findByPk(res.body.id);
+    assert.equal(pe.status, "active", "not paused although October was long ago");
+    assert.equal(pe.nextDueAt, null);
+
+    sent.length = 0;
+    await runDailyJob(new Date());
+    await pe.reload();
+    assert.equal(pe.status, "active");
+    assert.equal(sent.filter((m) => m.to === email).length, 0, "no reminders for team-managed learners");
+
+    const full = await request(app)
+      .patch(`/api/programmes/admin/learners/${pe.id}/access`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ instalmentsGranted: 2 });
+    assert.equal(full.status, 200);
+    assert.deepEqual(await openModules(email), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
   it("does not let a learner use the admin routes", async () => {
     const learner = await createUser();
     const res = await request(app)

@@ -28,6 +28,7 @@ import {
   resumeEnrolment,
   startDashboardPayment,
   syncProgrammeAccess,
+  updateAccessSettings,
 } from "../services/programmes.js";
 import { runDailyJob } from "../services/dailyJob.js";
 
@@ -140,6 +141,8 @@ function learnerRow(pe) {
     instalmentCount: programme?.instalmentCount,
     nextDueAt: pe.nextDueAt,
     source: pe.source,
+    instalmentsGranted: pe.instalmentsGranted,
+    manualBilling: pe.manualBilling,
     createdAt: pe.createdAt,
   };
 }
@@ -209,8 +212,19 @@ router.get("/admin/learners/:id", protect, adminOnly, async (req, res, next) => 
 // POST /api/programmes/admin/learners — enrol someone who paid before.
 router.post("/admin/learners", protect, strictAdminOnly, async (req, res, next) => {
   try {
-    const { name, email, phone, programmeSlug, intake, amountPaid, paidAt, note, sendWelcome } =
-      req.body || {};
+    const {
+      name,
+      email,
+      phone,
+      programmeSlug,
+      intake,
+      amountPaid,
+      paidAt,
+      note,
+      sendWelcome,
+      instalmentsGranted,
+      manualBilling,
+    } = req.body || {};
     if (!name || !email) {
       return res.status(400).json({ error: "Name and email are required" });
     }
@@ -225,6 +239,8 @@ router.post("/admin/learners", protect, strictAdminOnly, async (req, res, next) 
       note,
       adminId: req.user.id,
       sendWelcome: sendWelcome !== false,
+      instalmentsGranted,
+      manualBilling,
     });
     res.status(201).json({
       message: `${result.user.name} is enrolled on the ${result.programme.name}.`,
@@ -265,6 +281,21 @@ router.post("/admin/learners/:id/payments", protect, strictAdminOnly, async (req
     });
     await notifyAfterPayment({ user: pe.User, programme: pe.Programme, result, amount });
     res.json({ message: "Payment recorded", learner: learnerRow({ ...result.pe.get(), User: pe.User, Programme: pe.Programme }) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/programmes/admin/learners/:id/access — { instalmentsGranted, manualBilling }
+router.patch("/admin/learners/:id/access", protect, strictAdminOnly, async (req, res, next) => {
+  try {
+    const pe = await loadForAdmin(req.params.id);
+    if (!pe) return res.status(404).json({ error: "Not found" });
+    const opened = await updateAccessSettings(pe, pe.Programme, {
+      instalmentsGranted: req.body?.instalmentsGranted,
+      manualBilling: req.body?.manualBilling,
+    });
+    res.json({ message: "Access updated", opened: opened.length, status: pe.status });
   } catch (err) {
     next(err);
   }
