@@ -491,12 +491,12 @@ describe("Admin dashboard revenue", () => {
 });
 
 describe("Module quizzes", () => {
-  it("adds a five-question quiz to each programme course once, and never replaces one", async () => {
+  it("adds a ten-question quiz to each programme course once, updates its own quizzes, and never touches the team's", async () => {
     const { ensureModuleQuizzes, QUIZ_BANK } = await import("../services/quizBank.js");
     const Quiz = (await import("../models/Quiz.js")).default;
     assert.equal(QUIZ_BANK.length, 11);
     for (const entry of QUIZ_BANK) {
-      assert.equal(entry.questions.length, 5);
+      assert.equal(entry.questions.length, 10);
       for (const qn of entry.questions) {
         assert.equal(qn.options.length, 4);
         assert.ok(qn.correctIndex >= 0 && qn.correctIndex < 4);
@@ -508,6 +508,21 @@ describe("Module quizzes", () => {
     const again = await ensureModuleQuizzes();
     assert.equal(again.length, 0, "running twice adds nothing");
     assert.ok((await Quiz.count()) >= 11);
+
+    // An older quiz this code added (5 questions) is brought up to date.
+    const old = await Quiz.findOne({ where: { title: QUIZ_BANK[0].title } });
+    await old.update({ title: "Module 1 quiz: Old name", questions: old.questions.slice(0, 5) });
+    // A quiz the team wrote in the admin is left alone.
+    const team = await Quiz.findOne({ where: { title: QUIZ_BANK[1].title } });
+    await team.update({ title: "Our own planning quiz", questions: team.questions.slice(0, 3) });
+    const updated = await ensureModuleQuizzes();
+    assert.deepEqual(updated, [QUIZ_BANK[0].title]);
+    await old.reload();
+    await team.reload();
+    assert.equal(old.title, QUIZ_BANK[0].title);
+    assert.equal(old.questions.length, 10);
+    assert.equal(team.title, "Our own planning quiz");
+    assert.equal(team.questions.length, 3);
   });
 });
 
