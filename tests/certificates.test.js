@@ -54,7 +54,7 @@ describe("Certificates: issuing", () => {
       .send({ courseId: course.id });
 
     assert.equal(res.status, 201);
-    assert.match(res.body.certificateId, /^DWS-[A-F0-9]{8}$/);
+    assert.match(res.body.certificateId, /^SOEA-[A-F0-9]{8}$/);
     assert.equal(res.body.studentName, "Grace Hopper");
     assert.equal(res.body.courseName, "Compilers 101");
     assert.equal(res.body.instructorName, "Alan Turing");

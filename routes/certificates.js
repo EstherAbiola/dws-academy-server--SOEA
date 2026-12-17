@@ -9,7 +9,7 @@ import { protect } from "../middleware/auth.js";
 const router = express.Router();
 
 function generateCertificateId() {
-  return `DWS-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+  return `SOEA-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
 }
 
 // POST /api/certificates/issue — issue (or return the existing) certificate for a

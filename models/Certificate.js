@@ -12,7 +12,7 @@ const Certificate = sequelize.define(
       primaryKey: true,
     },
     certificateId: {
-      // Public, human-shareable code (e.g. "DWS-A1B2C3D4") used in the verification URL.
+      // Public, human-shareable code (e.g. "SOEA-A1B2C3D4"; older ones start "DWS-") used in the verification URL.
       // Deliberately not the internal UUID `id`, so it's short and doesn't leak row order.
       type: DataTypes.STRING,
       allowNull: false,

@@ -1,3 +1,4 @@
+import { plural } from "../utils/plural.js";
 import {
   appUrl,
   BRAND_NAME,
@@ -189,7 +190,7 @@ export async function programmeDueSoon({ user, programme, pe, summary }) {
     body: `
       ${p(`Hi ${firstName(user)}, a quick reminder that <strong>${naira(summary.nextAmountDue)}</strong> for the ${escapeHtml(programme.name)} is due on <strong>${date(summary.nextDueAt)}</strong>.${unlocks ? ` It unlocks ${unlocks}.` : ""}`)}
       ${auto ? p("If you are paying monthly by card, Paystack will charge it automatically, so please make sure the card has enough funds. You can also pay it now from your dashboard.") : p("You can pay it now from your dashboard.")}
-      ${p(`If it is still unpaid ${summary.pauseAfterDays} days after the due date, your lessons pause until it is paid. Your progress is always saved.`)}
+      ${p(`If it is still unpaid ${plural(summary.pauseAfterDays, "day")} after the due date, your lessons pause until it is paid. Your progress is always saved.`)}
     `,
     action: { href: dashboard(), label: `Pay ${naira(summary.nextAmountDue)}` },
     signoff: "Cheering you on,",
@@ -209,7 +210,7 @@ export async function programmeOverdue({ user, programme, summary }) {
     title: "Your instalment has not come through",
     body: `
       ${p(`Hi ${firstName(user)}, your instalment of <strong>${naira(summary.nextAmountDue)}</strong> for the ${escapeHtml(programme.name)} was due on ${date(summary.nextDueAt)}, and we have not received it yet.`)}
-      ${p(`Please pay it from your dashboard within the next couple of days. If it is still unpaid ${summary.pauseAfterDays} days after the due date, your lessons will pause until it is paid.`)}
+      ${p(`Please pay it from your dashboard within the next couple of days. If it is still unpaid ${plural(summary.pauseAfterDays, "day")} after the due date, your lessons will pause until it is paid.`)}
       ${p("If something's wrong, just reply to this email and we will help.")}
     `,
     action: { href: dashboard(), label: `Pay ${naira(summary.nextAmountDue)}` },
@@ -231,7 +232,7 @@ export async function programmePaymentFailed({ user, programme, summary }) {
     body: `
       ${p(`Hi ${firstName(user)}, Paystack tried to charge your monthly instalment for the ${escapeHtml(programme.name)}, but the payment did not go through. Paystack will not try again by itself.`)}
       ${p(`Please pay <strong>${naira(summary.nextAmountDue)}</strong> from your dashboard. You can use a card, bank transfer or USSD there.`)}
-      ${p(`If it is still unpaid ${summary.pauseAfterDays} days after the due date, your lessons will pause until it is paid.`)}
+      ${p(`If it is still unpaid ${plural(summary.pauseAfterDays, "day")} after the due date, your lessons will pause until it is paid.`)}
     `,
     action: { href: dashboard(), label: `Pay ${naira(summary.nextAmountDue)}` },
     signoff: "Here to help,",
@@ -318,7 +319,7 @@ export async function inactivityNudge({ user, days, course }) {
     eyebrow: "We miss you",
     title: days >= 7 ? "It has been a week. Shall we pick up where you left off?" : "Your next lesson is waiting",
     body: `
-      ${p(`Hi ${firstName(user)}, it has been ${days} days since you last logged in.${course ? ` You are part-way through <strong>${escapeHtml(course.title)}</strong>.` : ""}`)}
+      ${p(`Hi ${firstName(user)}, it has been ${plural(days, "day")} since you last logged in.${course ? ` You are part-way through <strong>${escapeHtml(course.title)}</strong>.` : ""}`)}
       ${p(days >= 7 ? "Even 15 minutes today keeps you moving. Small, steady steps are how our best learners finish." : "Fifteen minutes is enough for a lesson. Jump back in while it is fresh.")}
     `,
     action: {

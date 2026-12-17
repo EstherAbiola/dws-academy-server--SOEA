@@ -1,3 +1,4 @@
+import { readFileSync } from "fs";
 const RESEND_API_URL = "https://api.resend.com/emails";
 const DEFAULT_FROM = "School of Events Africa <hello@schoolofeventsafrica.com>";
 export const BRAND_NAME = "School of Events Africa";
@@ -31,6 +32,23 @@ function getFromAddress() {
   return value;
 }
 
+// The SOEA logo travels inside every email (as an inline image), so it shows even
+// when an email app blocks pictures from the web.
+const LOGO_CID = "soea-logo";
+let logoBase64 = null;
+function logoAttachment() {
+  if (logoBase64 === null) {
+    try {
+      logoBase64 = readFileSync(new URL("../assets/soea-email-logo.png", import.meta.url)).toString("base64");
+    } catch {
+      logoBase64 = "";
+    }
+  }
+  return logoBase64
+    ? [{ filename: "soea-logo.png", content: logoBase64, content_id: LOGO_CID, content_type: "image/png" }]
+    : [];
+}
+
 export async function sendEmail({ to, subject, html, from, replyTo }) {
   if (!process.env.RESEND_API_KEY) {
     throw new Error("RESEND_API_KEY is not configured");
@@ -48,6 +66,7 @@ export async function sendEmail({ to, subject, html, from, replyTo }) {
       reply_to: replyTo || REPLY_TO(),
       subject,
       html,
+      ...(html.includes(`cid:${LOGO_CID}`) ? { attachments: logoAttachment() } : {}),
     }),
   });
 
@@ -99,7 +118,8 @@ export function emailLayout({
   signoff = "Yours in Events,",
 }) {
   const currentYear = new Date().getFullYear();
-  const logo = appUrl("/soea-email-logo.png");
+  // Inline image (see logoAttachment); falls back to the website copy where inline images are not used.
+  const logo = process.env.EMAIL_LOGO_URL || `cid:${LOGO_CID}`;
 
   return `<!doctype html>
 <html lang="en">
