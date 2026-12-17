@@ -78,6 +78,35 @@ async function safeSend({ to, subject, html, kind }) {
 
 const dashboard = () => appUrl("/my-programme");
 
+// What each programme includes (kept in step with the Join page).
+export const PROGRAMME_PERKS = {
+  "hybrid-3-month": [
+    "Access to all online and specialist courses",
+    "Learning resources and materials",
+    "Live classes and practical sessions",
+    "3 months of mentorship",
+    "1 live Town Hall session",
+    "Official SOEA certification",
+  ],
+  "professional-year": [
+    "Access to all online and specialist courses",
+    "Learning resources and materials",
+    "Live classes and practical sessions",
+    "A full year of mentorship",
+    "4 live Town Hall sessions",
+    "Official SOEA certification",
+    "Extended access to the SOEA professional learning experience",
+    "A free copy of Money on the Table by Adesuwa Olanrewaju-Dada",
+  ],
+};
+
+function perksBlock(programme) {
+  const perks = PROGRAMME_PERKS[programme.slug];
+  if (!perks) return "";
+  return p("Your programme includes:") +
+    `<ul style="margin:0 0 16px;padding-left:20px;">${perks.map((x) => `<li style="margin:0 0 6px;">${escapeHtml(x)}</li>`).join("")}</ul>`;
+}
+
 // ── Programme emails ─────────────────────────────────────────────────────────
 
 export async function programmeWelcome({ user, programme, pe, summary, amount, accountCreated }) {
@@ -99,6 +128,7 @@ export async function programmeWelcome({ user, programme, pe, summary, amount, a
         ["Paid so far", `${naira(summary.amountPaid)} of ${naira(programme.price)}`],
         ...(summary.status === "paid" ? [] : scheduleRows(summary)),
       ])}
+      ${perksBlock(programme)}
       ${open.length ? p("These modules are open for you now:") + moduleList(open) : ""}
       ${summary.status === "paid" ? p("You've paid in full, so every module is open.") : p("The rest unlock as each instalment comes in. If you're paying monthly by card, Paystack charges it automatically, and we'll remind you a few days before.")}
       ${p("Live classes, mentorship sessions and town halls will be added to your calendar once they're scheduled.")}
@@ -299,14 +329,70 @@ export async function inactivityNudge({ user, days, course }) {
 
 // ── Team notes ───────────────────────────────────────────────────────────────
 
-export async function teamNote({ subject, lines }) {
+/**
+ * Short, scannable note for the team inbox: one line saying what happened, a table
+ * of the details, and an optional "what to do" line.
+ */
+export async function teamNote({ subject, intro = "", rows = [], action = "", lines = [] }) {
+  const body = [
+    intro ? p(escapeHtml(intro)) : "",
+    rows.length ? table(rows.filter(([, v]) => v !== undefined && v !== null && v !== "")) : "",
+    ...lines.map((line) => p(escapeHtml(line))),
+    action
+      ? `<p style="margin:0 0 16px;padding:12px 14px;background:#fff7e0;border-radius:10px;color:#713f12;"><strong>To do:</strong> ${escapeHtml(action)}</p>`
+      : "",
+  ].join("");
   const html = emailLayout({
-    preview: lines[0] || subject,
+    preview: intro || lines[0] || subject,
     eyebrow: "Team update",
     title: subject,
-    body: lines.map((line) => p(escapeHtml(line))).join(""),
+    body,
     action: { href: appUrl("/dashboard/programme-learners"), label: "Open programme learners" },
     footerNote: "Sent automatically by the website.",
   });
   return safeSend({ to: TEAM_EMAIL(), subject: `[SOEA] ${subject}`, html, kind: "team_note" });
+}
+
+// ── People who started but didn't finish ────────────────────────────────────
+
+export async function finishSigningUp({ user, step }) {
+  const second = step >= 2;
+  const html = emailLayout({
+    preview: "Your free class is still waiting for you.",
+    eyebrow: "Pick up where you left off",
+    title: second ? "Still thinking about it?" : "You're one step away",
+    body: `
+      ${p(`Hi ${firstName(user)}, you made your ${BRAND_NAME} account${second ? " a few days ago" : ""}, but you haven't started learning yet.`)}
+      ${p("The easiest place to begin is free: Lesson 1 of <strong>The Eventpreneur</strong>, on structure, niche and positioning for your events business.")}
+      ${p(`Ready for more? Our 2027 Hybrid Programme gives you every course, live classes and mentorship. Intake 1 begins on 19 January 2027, and registration closes on 12 January at 12 noon.`)}
+    `,
+    action: { href: appUrl("/free-class"), label: "Start the free class" },
+    secondary: `<a href="${escapeHtml(appUrl("/join"))}" style="color:#a16207;font-weight:700;">See the hybrid programme</a>`,
+    footerNote: `You're receiving this because you made an account with ${BRAND_NAME}.`,
+  });
+  return safeSend({
+    to: user.email,
+    subject: second ? "Your free class is still waiting" : "You're one step away from your first class",
+    html,
+    kind: `signup_nudge_${step}`,
+  });
+}
+
+export async function finishCheckout({ user, course }) {
+  const html = emailLayout({
+    preview: `You didn't finish enrolling in ${course.title}.`,
+    eyebrow: "Finish enrolling",
+    title: `Still want ${course.title}?`,
+    body: `
+      ${p(`Hi ${firstName(user)}, you started enrolling in <strong>${escapeHtml(course.title)}</strong> but the payment wasn't completed.`)}
+      ${p("If something went wrong at checkout, you can try again in a minute. If you'd like help, just reply to this email.")}
+    `,
+    action: { href: appUrl(`/courses/${course.id}`), label: "Finish enrolling" },
+  });
+  return safeSend({
+    to: user.email,
+    subject: `Finish enrolling in ${course.title}`,
+    html,
+    kind: "checkout_nudge",
+  });
 }

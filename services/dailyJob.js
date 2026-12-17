@@ -5,6 +5,7 @@ import Enrollment from "../models/Enrollment.js";
 import Programme from "../models/Programme.js";
 import ProgrammeEnrollment from "../models/ProgrammeEnrollment.js";
 import EmailLog from "../models/EmailLog.js";
+import Payment from "../models/Payment.js";
 import * as notify from "./notifications.js";
 import {
   isOverdueForPause,
@@ -35,7 +36,7 @@ async function once({ key, kind, user }, send) {
 }
 
 export async function runDailyJob(now = new Date()) {
-  const counts = { dueSoon: 0, overdue: 0, paused: 0, nudges: 0 };
+  const counts = { dueSoon: 0, overdue: 0, paused: 0, nudges: 0, signups: 0, checkouts: 0 };
   const programmes = new Map(
     (await Programme.findAll()).map((p) => [p.id, p]),
   );
@@ -59,10 +60,15 @@ export async function runDailyJob(now = new Date()) {
         await notify.programmePaused({ user, programme, summary });
         await notify.teamNote({
           subject: `Access paused: ${user.name}`,
-          lines: [
-            `${user.name} (${user.email}${pe.phone ? `, ${pe.phone}` : ""}) hasn't paid instalment ${instalment} of the ${programme.name}, which was due ${new Date(pe.nextDueAt).toDateString()}.`,
-            `Their lessons are paused until it's paid. Paid so far: ₦${Number(pe.amountPaid).toLocaleString("en-NG")}.`,
+          intro: `${user.name} hasn't paid instalment ${instalment} of the ${programme.name}, so their lessons are paused.`,
+          rows: [
+            ["Name", user.name],
+            ["Email", user.email],
+            ["Phone", pe.phone],
+            ["Was due", new Date(pe.nextDueAt).toDateString()],
+            ["Paid so far", `₦${Number(pe.amountPaid).toLocaleString("en-NG")}`],
           ],
+          action: "Give them a call or WhatsApp. Their access comes back by itself when they pay.",
         });
       });
       counts.paused += 1;
@@ -94,6 +100,8 @@ export async function runDailyJob(now = new Date()) {
   }
 
   counts.nudges = await sendNudges(now);
+  counts.signups = await sendSignupNudges(now);
+  counts.checkouts = await sendCheckoutNudges(now);
   console.log(JSON.stringify({ scope: "daily_job", event: "done", ...counts }));
   return counts;
 }
@@ -132,6 +140,76 @@ async function sendNudges(now) {
     const didSend = await once(
       { key: `nudge-${step}:${user.id}:${seenOn}`, kind: `nudge_${step}`, user },
       () => notify.inactivityNudge({ user, days, course: latest.Course }),
+    );
+    if (didSend) sent += 1;
+  }
+  return sent;
+}
+
+/**
+ * People who made an account but never enrolled in anything: a nudge after a day,
+ * and one more after four days. Accounts older than two weeks are left alone.
+ */
+async function sendSignupNudges(now) {
+  const since = new Date(now.getTime() - 14 * DAY);
+  const users = await User.findAll({
+    where: {
+      role: "user",
+      isBlocked: false,
+      deactivatedAt: null,
+      createdAt: { [Op.between]: [since, new Date(now.getTime() - DAY)] },
+    },
+    attributes: ["id", "name", "email", "createdAt"],
+  });
+  let sent = 0;
+  for (const user of users) {
+    const [enrolled, onProgramme] = await Promise.all([
+      Enrollment.count({ where: { userId: user.id } }),
+      ProgrammeEnrollment.count({ where: { userId: user.id } }),
+    ]);
+    if (enrolled || onProgramme) continue;
+    const days = Math.floor((now.getTime() - new Date(user.createdAt).getTime()) / DAY);
+    const step = days >= 4 ? 2 : 1;
+    const didSend = await once(
+      { key: `signup-nudge-${step}:${user.id}`, kind: `signup_nudge_${step}`, user },
+      () => notify.finishSigningUp({ user, step }),
+    );
+    if (didSend) sent += 1;
+  }
+  return sent;
+}
+
+/**
+ * Someone started paying for a course but didn't finish (the checkout is still
+ * pending or was abandoned, and they aren't enrolled): one reminder, once.
+ */
+async function sendCheckoutNudges(now) {
+  const payments = await Payment.findAll({
+    where: {
+      status: { [Op.in]: ["pending", "abandoned"] },
+      createdAt: { [Op.between]: [new Date(now.getTime() - 7 * DAY), new Date(now.getTime() - 2 * 3600000)] },
+    },
+    order: [["createdAt", "DESC"]],
+  });
+  let sent = 0;
+  const seen = new Set();
+  for (const payment of payments) {
+    const pair = `${payment.userId}:${payment.courseId}`;
+    if (seen.has(pair)) continue;
+    seen.add(pair);
+    const [enrolled, paidLater] = await Promise.all([
+      Enrollment.count({ where: { userId: payment.userId, courseId: payment.courseId } }),
+      Payment.count({ where: { userId: payment.userId, courseId: payment.courseId, status: "success" } }),
+    ]);
+    if (enrolled || paidLater) continue;
+    const [user, course] = await Promise.all([
+      User.findByPk(payment.userId, { attributes: ["id", "name", "email"] }),
+      Course.findByPk(payment.courseId, { attributes: ["id", "title"] }),
+    ]);
+    if (!user || !course) continue;
+    const didSend = await once(
+      { key: `checkout-nudge:${user.id}:${course.id}`, kind: "checkout_nudge", user },
+      () => notify.finishCheckout({ user, course }),
     );
     if (didSend) sent += 1;
   }

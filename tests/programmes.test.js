@@ -362,8 +362,39 @@ describe("Programmes: admin", () => {
       .set("Authorization", `Bearer ${adminToken}`);
     assert.equal(res.status, 200);
     assert.equal(res.body.failed.length, 0);
-    assert.equal(sent.filter((m) => m.to === admin.email).length, 10);
+    assert.equal(sent.filter((m) => m.to === admin.email).length, 12);
     assert.ok(sent.some((m) => m.to === "schoolofeventsafrica@gmail.com"));
+  });
+
+  it("moves a learner put on the wrong programme, adjusting their modules", async () => {
+    const email = "wrong.plan@example.com";
+    const add = await request(app)
+      .post("/api/programmes/admin/learners")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ name: "Wrong Plan", email, programmeSlug: "professional-year", amountPaid: 150000, instalmentsGranted: 1, manualBilling: true });
+    assert.equal(add.status, 201);
+    assert.deepEqual(await openModules(email), [1, 2, 3]);
+
+    const moved = await request(app)
+      .patch(`/api/programmes/admin/learners/${add.body.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ programmeSlug: "hybrid-3-month", phone: "+2348030000000" });
+    assert.equal(moved.status, 200);
+    assert.deepEqual(await openModules(email), [1, 2, 3, 4, 5]);
+    const pe = await ProgrammeEnrollment.findByPk(add.body.id, { include: ["Programme"] });
+    assert.equal(pe.Programme.slug, "hybrid-3-month");
+    assert.equal(pe.manualBilling, true);
+
+    const corrected = await request(app)
+      .patch(`/api/programmes/admin/learners/${add.body.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ amountPaid: 350000 });
+    assert.equal(corrected.status, 200);
+    await pe.reload();
+    assert.equal(pe.status, "paid");
+    assert.deepEqual(await openModules(email), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    const history = await ProgrammePayment.findAll({ where: { programmeEnrollmentId: pe.id } });
+    assert.equal(history.reduce((sum, p) => sum + p.amount, 0), 350000, "history adds up");
   });
 
   it("does not let a learner use the admin routes", async () => {
@@ -416,5 +447,45 @@ describe("Daily job endpoint", () => {
       `printf '%s' "${process.env.JWT_SECRET}:soea-daily-job" | sha256sum | cut -d' ' -f1`,
     ).toString().trim();
     assert.equal(shell, dailyJobKey());
+  });
+});
+
+describe("People who started but stopped", () => {
+  it("nudges someone who made an account but never enrolled, once per step", async () => {
+    const user = await createUser({ email: "signed.up@example.com" });
+    await user.update({ createdAt: new Date(Date.now() - 2 * 86400000) }, { silent: false });
+    await (await import("../config/db.js")).default.query(
+      `UPDATE users SET "createdAt" = NOW() - INTERVAL '2 days' WHERE id = :id`,
+      { replacements: { id: user.id } },
+    );
+    sent.length = 0;
+    await runDailyJob(new Date());
+    await runDailyJob(new Date());
+    const mine = sent.filter((m) => m.to === "signed.up@example.com");
+    assert.equal(mine.length, 1);
+    assert.match(mine[0].subject, /one step away/);
+  });
+
+  it("reminds someone who started paying for a course but didn't finish", async () => {
+    const user = await createUser({ email: "half.paid@example.com" });
+    const course = await createCourse({ title: "Pricing Masterclass" });
+    const Payment = (await import("../models/Payment.js")).default;
+    const payment = await Payment.create({ userId: user.id, courseId: course.id, amount: 30000, reference: `pend-${Date.now()}`, status: "pending" });
+    await (await import("../config/db.js")).default.query(
+      `UPDATE payments SET "createdAt" = NOW() - INTERVAL '5 hours' WHERE id = :id`,
+      { replacements: { id: payment.id } },
+    );
+    sent.length = 0;
+    await runDailyJob(new Date());
+    assert.ok(sent.some((m) => m.to === "half.paid@example.com" && /Finish enrolling in Pricing Masterclass/.test(m.subject)));
+  });
+});
+
+describe("Admin dashboard revenue", () => {
+  it("counts programme payments", async () => {
+    const res = await request(app).get("/api/superadmin/stats").set("Authorization", `Bearer ${adminToken}`);
+    assert.equal(res.status, 200);
+    assert.ok(res.body.totalRevenue >= 500000);
+    assert.ok(res.body.programme.learners > 0);
   });
 });
