@@ -83,7 +83,7 @@ export const PROGRAMME_PERKS = {
   "hybrid-3-month": [
     "Access to all online and specialist courses",
     "Learning resources and materials",
-    "Live classes and practical sessions",
+    "Live virtual classes and practical sessions",
     "3 months of mentorship",
     "1 live Town Hall session",
     "Official SOEA certification",
@@ -91,7 +91,7 @@ export const PROGRAMME_PERKS = {
   "professional-year": [
     "Access to all online and specialist courses",
     "Learning resources and materials",
-    "Live classes and practical sessions",
+    "Live virtual classes and practical sessions",
     "A full year of mentorship",
     "4 live Town Hall sessions",
     "Official SOEA certification",
@@ -131,7 +131,7 @@ export async function programmeWelcome({ user, programme, pe, summary, amount, a
       ${perksBlock(programme)}
       ${open.length ? p("These modules are open for you now:") + moduleList(open) : ""}
       ${summary.status === "paid" ? p("You have paid in full, so every module is open.") : p("The rest unlock as each instalment comes in. If you are paying monthly by card, Paystack charges it automatically, and we will remind you a few days before.")}
-      ${p("Live classes, mentorship sessions and town halls will be added to your calendar once they are scheduled.")}
+      ${p("All live classes are virtual. Your live classes, mentorship sessions and Town Halls will be added to your calendar once they are scheduled.")}
     `,
     action: { href: dashboard(), label: "Go to my programme" },
     secondary: innerCircle(summary),
@@ -374,7 +374,7 @@ export async function finishSigningUp({ user, step }) {
     body: `
       ${p(`Hi ${firstName(user)}, you made your ${BRAND_NAME} account${second ? " a few days ago" : ""}, but you have not started learning yet.`)}
       ${p("The easiest place to begin is free: Lesson 1 of <strong>The Eventpreneur</strong>, on structure, niche and positioning for your events business.")}
-      ${p(`Ready for more? Our 2027 Hybrid Programme gives you every course, live classes and mentorship. Intake 1 begins on 19 January 2027, and registration closes on 12 January at 12 noon.`)}
+      ${p(`Ready for more? Our 2027 Hybrid Programme gives you every course, live virtual classes and mentorship. Intake 1 begins on 19 January 2027, and registration closes on 12 January at 12 noon.`)}
     `,
     action: { href: appUrl("/free-class"), label: "Start the free class" },
     secondary: `<a href="${escapeHtml(appUrl("/join"))}" style="color:#a16207;font-weight:700;">See the hybrid programme</a>`,
