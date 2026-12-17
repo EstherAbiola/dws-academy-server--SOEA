@@ -78,34 +78,65 @@ async function safeSend({ to, subject, html, kind }) {
 
 const dashboard = () => appUrl("/my-programme");
 
+// What each programme includes (kept in step with the Join page).
+export const PROGRAMME_PERKS = {
+  "hybrid-3-month": [
+    "Access to all online and specialist courses",
+    "Learning resources and materials",
+    "Live virtual classes and practical sessions",
+    "3 months of mentorship",
+    "1 live Town Hall session",
+    "Official SOEA certification",
+  ],
+  "professional-year": [
+    "Access to all online and specialist courses",
+    "Learning resources and materials",
+    "Live virtual classes and practical sessions",
+    "A full year of mentorship",
+    "4 live Town Hall sessions",
+    "Official SOEA certification",
+    "Extended access to the SOEA professional learning experience",
+    "A free copy of Money on the Table by Adesuwa Olanrewaju-Dada",
+  ],
+};
+
+function perksBlock(programme) {
+  const perks = PROGRAMME_PERKS[programme.slug];
+  if (!perks) return "";
+  return p("Your programme includes:") +
+    `<ul style="margin:0 0 16px;padding-left:20px;">${perks.map((x) => `<li style="margin:0 0 6px;">${escapeHtml(x)}</li>`).join("")}</ul>`;
+}
+
 // ── Programme emails ─────────────────────────────────────────────────────────
 
 export async function programmeWelcome({ user, programme, pe, summary, amount, accountCreated }) {
   const open = summary.modules.filter((m) => m.unlocked);
   const passwordNote = accountCreated
     ? p(
-        `We've made your account with this email address. To sign in for the first time, go to <a href="${escapeHtml(appUrl("/forgot-password"))}" style="color:#a16207;font-weight:700;">Forgot password</a>, enter <strong>${escapeHtml(user.email)}</strong> and choose your own password.`,
+        `We have made your account with this email address. To sign in for the first time, go to <a href="${escapeHtml(appUrl("/forgot-password"))}" style="color:#a16207;font-weight:700;">Forgot password</a>, enter <strong>${escapeHtml(user.email)}</strong> and choose your own password.`,
       )
     : "";
   const html = emailLayout({
-    preview: `You're enrolled on the ${programme.name}.`,
+    preview: `You are enrolled on the ${programme.name}.`,
     eyebrow: "Welcome to the programme",
-    title: `You're in, ${String(user.name || "").split(" ")[0] || "welcome"}!`,
+    title: `You are in, ${String(user.name || "").split(" ")[0] || "welcome"}!`,
     body: `
-      ${p(`Hi ${firstName(user)}, we've received your payment of <strong>${naira(amount)}</strong>. You're now enrolled on the <strong>${escapeHtml(programme.name)}</strong>${pe.intake ? `, ${escapeHtml(pe.intake)}` : ""}.`)}
+      ${p(`Hi ${firstName(user)}, we have received your payment of <strong>${naira(amount)}</strong>. You are now enrolled on the <strong>${escapeHtml(programme.name)}</strong>${pe.intake ? `, ${escapeHtml(pe.intake)}` : ""}.`)}
       ${passwordNote}
       ${table([
         ["Programme", programme.name],
         ["Paid so far", `${naira(summary.amountPaid)} of ${naira(programme.price)}`],
         ...(summary.status === "paid" ? [] : scheduleRows(summary)),
       ])}
+      ${perksBlock(programme)}
       ${open.length ? p("These modules are open for you now:") + moduleList(open) : ""}
-      ${summary.status === "paid" ? p("You've paid in full, so every module is open.") : p("The rest unlock as each instalment comes in. If you're paying monthly by card, Paystack charges it automatically, and we'll remind you a few days before.")}
-      ${p("Live classes, mentorship sessions and town halls will be added to your calendar once they're scheduled.")}
+      ${summary.status === "paid" ? p("You have paid in full, so every module is open.") : p("The rest unlock as each instalment comes in. If you are paying monthly by card, Paystack charges it automatically, and we will remind you a few days before.")}
+      ${p("All live classes are virtual. Your live classes, mentorship sessions and Town Halls will be added to your calendar once they are scheduled.")}
     `,
     action: { href: dashboard(), label: "Go to my programme" },
     secondary: innerCircle(summary),
-    footerNote: `You're receiving this because you enrolled with ${BRAND_NAME}.`,
+    footerNote: `You are receiving this because you enrolled with ${BRAND_NAME}.`,
+    signoff: "Yours in Events,",
   });
   return safeSend({
     to: user.email,
@@ -120,10 +151,10 @@ export async function programmePaymentReceived({ user, programme, summary, amoun
   const html = emailLayout({
     preview: `Payment of ${naira(amount)} received.`,
     eyebrow: "Payment received",
-    title: result.fullyPaid ? "You've paid in full" : "Thanks, your payment is in",
+    title: result.fullyPaid ? "You have paid in full" : "Thank you, we have received your payment",
     body: `
-      ${p(`Hi ${firstName(user)}, we've received <strong>${naira(amount)}</strong> for the ${escapeHtml(programme.name)}.`)}
-      ${result.resumed ? p("Your access is back on, and everything you'd done is still there.") : ""}
+      ${p(`Hi ${firstName(user)}, we have received <strong>${naira(amount)}</strong> for the ${escapeHtml(programme.name)}.`)}
+      ${result.resumed ? p("Your access is back on, and everything you would done is still there.") : ""}
       ${table([
         ["Paid so far", `${naira(summary.amountPaid)} of ${naira(programme.price)}`],
         ...(result.fullyPaid
@@ -131,10 +162,11 @@ export async function programmePaymentReceived({ user, programme, summary, amoun
           : [["Next payment", `${naira(summary.nextAmountDue)} by ${date(summary.nextDueAt)}`]]),
       ])}
       ${opened.length ? p("Newly unlocked for you:") + moduleList(opened) : ""}
-      ${result.fullyPaid ? p("Every module is now open. There's nothing more to pay.") : ""}
+      ${result.fullyPaid ? p("Every module is now open. There is nothing more to pay.") : ""}
     `,
     action: { href: dashboard(), label: "Continue learning" },
     footerNote: "Keep this email as your receipt.",
+    signoff: "With gratitude,",
   });
   return safeSend({
     to: user.email,
@@ -156,10 +188,11 @@ export async function programmeDueSoon({ user, programme, pe, summary }) {
     title: `Your next instalment is due on ${date(summary.nextDueAt)}`,
     body: `
       ${p(`Hi ${firstName(user)}, a quick reminder that <strong>${naira(summary.nextAmountDue)}</strong> for the ${escapeHtml(programme.name)} is due on <strong>${date(summary.nextDueAt)}</strong>.${unlocks ? ` It unlocks ${unlocks}.` : ""}`)}
-      ${auto ? p("If you're paying monthly by card, Paystack will charge it automatically, so please make sure the card has enough funds. You can also pay it now from your dashboard.") : p("You can pay it now from your dashboard.")}
-      ${p(`If it's still unpaid ${summary.pauseAfterDays} days after the due date, your lessons pause until it's paid. Your progress is always saved.`)}
+      ${auto ? p("If you are paying monthly by card, Paystack will charge it automatically, so please make sure the card has enough funds. You can also pay it now from your dashboard.") : p("You can pay it now from your dashboard.")}
+      ${p(`If it is still unpaid ${summary.pauseAfterDays} days after the due date, your lessons pause until it is paid. Your progress is always saved.`)}
     `,
     action: { href: dashboard(), label: `Pay ${naira(summary.nextAmountDue)}` },
+    signoff: "Cheering you on,",
   });
   return safeSend({
     to: user.email,
@@ -171,15 +204,16 @@ export async function programmeDueSoon({ user, programme, pe, summary }) {
 
 export async function programmeOverdue({ user, programme, summary }) {
   const html = emailLayout({
-    preview: "We haven't received your instalment yet.",
+    preview: "We have not received your instalment yet.",
     eyebrow: "Payment overdue",
-    title: "Your instalment hasn't come through",
+    title: "Your instalment has not come through",
     body: `
-      ${p(`Hi ${firstName(user)}, your instalment of <strong>${naira(summary.nextAmountDue)}</strong> for the ${escapeHtml(programme.name)} was due on ${date(summary.nextDueAt)}, and we haven't received it yet.`)}
-      ${p(`Please pay it from your dashboard within the next couple of days. If it's still unpaid ${summary.pauseAfterDays} days after the due date, your lessons will pause until it's paid.`)}
-      ${p("If something's wrong, just reply to this email and we'll help.")}
+      ${p(`Hi ${firstName(user)}, your instalment of <strong>${naira(summary.nextAmountDue)}</strong> for the ${escapeHtml(programme.name)} was due on ${date(summary.nextDueAt)}, and we have not received it yet.`)}
+      ${p(`Please pay it from your dashboard within the next couple of days. If it is still unpaid ${summary.pauseAfterDays} days after the due date, your lessons will pause until it is paid.`)}
+      ${p("If something's wrong, just reply to this email and we will help.")}
     `,
     action: { href: dashboard(), label: `Pay ${naira(summary.nextAmountDue)}` },
+    signoff: "Here to help,",
   });
   return safeSend({
     to: user.email,
@@ -191,19 +225,20 @@ export async function programmeOverdue({ user, programme, summary }) {
 
 export async function programmePaymentFailed({ user, programme, summary }) {
   const html = emailLayout({
-    preview: "Your card payment didn't go through.",
-    eyebrow: "Payment didn't go through",
-    title: "We couldn't charge your card",
+    preview: "Your card payment did not go through.",
+    eyebrow: "Payment did not go through",
+    title: "We could not charge your card",
     body: `
-      ${p(`Hi ${firstName(user)}, Paystack tried to charge your monthly instalment for the ${escapeHtml(programme.name)}, but the payment didn't go through. Paystack won't try again by itself.`)}
+      ${p(`Hi ${firstName(user)}, Paystack tried to charge your monthly instalment for the ${escapeHtml(programme.name)}, but the payment did not go through. Paystack will not try again by itself.`)}
       ${p(`Please pay <strong>${naira(summary.nextAmountDue)}</strong> from your dashboard. You can use a card, bank transfer or USSD there.`)}
-      ${p(`If it's still unpaid ${summary.pauseAfterDays} days after the due date, your lessons will pause until it's paid.`)}
+      ${p(`If it is still unpaid ${summary.pauseAfterDays} days after the due date, your lessons will pause until it is paid.`)}
     `,
     action: { href: dashboard(), label: `Pay ${naira(summary.nextAmountDue)}` },
+    signoff: "Here to help,",
   });
   return safeSend({
     to: user.email,
-    subject: "Your instalment payment didn't go through",
+    subject: "Your instalment payment did not go through",
     html,
     kind: "programme_payment_failed",
   });
@@ -215,11 +250,12 @@ export async function programmePaused({ user, programme, summary }) {
     eyebrow: "Access paused",
     title: "Your lessons are paused",
     body: `
-      ${p(`Hi ${firstName(user)}, your instalment of <strong>${naira(summary.nextAmountDue)}</strong> was due on ${date(summary.nextDueAt)} and is still unpaid, so we've paused your lessons for now.`)}
-      ${p("Everything you've done is saved, and modules you've already finished stay open. As soon as the payment comes in, everything comes back.")}
-      ${p("If you need help, reply to this email and we'll work it out with you.")}
+      ${p(`Hi ${firstName(user)}, your instalment of <strong>${naira(summary.nextAmountDue)}</strong> was due on ${date(summary.nextDueAt)} and is still unpaid, so we have paused your lessons for now.`)}
+      ${p("Everything you have done is saved, and modules you have already finished stay open. As soon as the payment comes in, everything comes back.")}
+      ${p("If you need help, reply to this email and we will work it out with you.")}
     `,
     action: { href: dashboard(), label: `Pay ${naira(summary.nextAmountDue)} now` },
+    signoff: "We are rooting for you,",
   });
   return safeSend({
     to: user.email,
@@ -233,18 +269,19 @@ export async function programmePaused({ user, programme, summary }) {
 
 export async function courseEnrolled({ user, course, via = "self" }) {
   const html = emailLayout({
-    preview: `You're enrolled in ${course.title}.`,
-    eyebrow: "You're enrolled",
-    title: `You're enrolled in ${course.title}`,
+    preview: `You are enrolled in ${course.title}.`,
+    eyebrow: "You are enrolled",
+    title: `You are enrolled in ${course.title}`,
     body: `
-      ${p(`Hi ${firstName(user)}, ${via === "admin" ? "our team has enrolled you in" : "you've enrolled in"} <strong>${escapeHtml(course.title)}</strong>. It's waiting for you in My Learning.`)}
-      ${p("Learn at your own pace, and come back any time. We'll check in now and then to see how you're getting on.")}
+      ${p(`Hi ${firstName(user)}, ${via === "admin" ? "our team has enrolled you in" : "you have enrolled in"} <strong>${escapeHtml(course.title)}</strong>. It is waiting for you in My Learning.`)}
+      ${p("Learn at your own pace, and come back any time. We will check in now and then to see how you are getting on.")}
     `,
     action: { href: appUrl(`/learn/${course.id}`), label: "Start learning" },
+    signoff: "Yours in Events,",
   });
   return safeSend({
     to: user.email,
-    subject: `You're enrolled: ${course.title}`,
+    subject: `You are enrolled: ${course.title}`,
     html,
     kind: "course_enrolled",
   });
@@ -256,7 +293,7 @@ export async function courseCompleted({ user, course, nextCourse }) {
     eyebrow: "Module complete",
     title: `Well done, ${String(user.name || "").split(" ")[0] || "you did it"}!`,
     body: `
-      ${p(`You've finished <strong>${escapeHtml(course.title)}</strong>. That's a real step forward, and your certificate is ready.`)}
+      ${p(`You have finished <strong>${escapeHtml(course.title)}</strong>. That is a real step forward, and your certificate is ready.`)}
       ${nextCourse ? p(`Keep the momentum going: <strong>${escapeHtml(nextCourse.title)}</strong> is next.`) : ""}
     `,
     action: nextCourse
@@ -265,6 +302,7 @@ export async function courseCompleted({ user, course, nextCourse }) {
     secondary: nextCourse
       ? `<a href="${escapeHtml(appUrl(`/certificate/${course.id}`))}" style="color:#a16207;font-weight:700;">See my certificate</a>`
       : undefined,
+    signoff: "Proud of you,",
   });
   return safeSend({
     to: user.email,
@@ -278,20 +316,21 @@ export async function inactivityNudge({ user, days, course }) {
   const html = emailLayout({
     preview: "Your next lesson is waiting.",
     eyebrow: "We miss you",
-    title: days >= 7 ? "It's been a week. Let's pick up where you left off" : "Your next lesson is waiting",
+    title: days >= 7 ? "It has been a week. Shall we pick up where you left off?" : "Your next lesson is waiting",
     body: `
-      ${p(`Hi ${firstName(user)}, it's been ${days} days since you last logged in.${course ? ` You're part-way through <strong>${escapeHtml(course.title)}</strong>.` : ""}`)}
-      ${p(days >= 7 ? "Even 15 minutes today keeps you moving. Small, steady steps are how our best learners finish." : "Fifteen minutes is enough for a lesson. Jump back in while it's fresh.")}
+      ${p(`Hi ${firstName(user)}, it has been ${days} days since you last logged in.${course ? ` You are part-way through <strong>${escapeHtml(course.title)}</strong>.` : ""}`)}
+      ${p(days >= 7 ? "Even 15 minutes today keeps you moving. Small, steady steps are how our best learners finish." : "Fifteen minutes is enough for a lesson. Jump back in while it is fresh.")}
     `,
     action: {
       href: course ? appUrl(`/learn/${course.id}`) : appUrl("/my-learning"),
       label: "Continue learning",
     },
-    footerNote: `You're receiving this because you're learning with ${BRAND_NAME}.`,
+    footerNote: `You are receiving this because you are learning with ${BRAND_NAME}.`,
+    signoff: "See you in class,",
   });
   return safeSend({
     to: user.email,
-    subject: days >= 7 ? "Let's get you back on track" : "Your next lesson is waiting",
+    subject: days >= 7 ? "We would love to see you back in class" : "Your next lesson is waiting",
     html,
     kind: `nudge_${days}`,
   });
@@ -299,14 +338,73 @@ export async function inactivityNudge({ user, days, course }) {
 
 // ── Team notes ───────────────────────────────────────────────────────────────
 
-export async function teamNote({ subject, lines }) {
+/**
+ * Short, scannable note for the team inbox: one line saying what happened, a table
+ * of the details, and an optional "what to do" line.
+ */
+export async function teamNote({ subject, intro = "", rows = [], action = "", lines = [] }) {
+  const body = [
+    intro ? p(escapeHtml(intro)) : "",
+    rows.length ? table(rows.filter(([, v]) => v !== undefined && v !== null && v !== "")) : "",
+    ...lines.map((line) => p(escapeHtml(line))),
+    action
+      ? `<p style="margin:0 0 16px;padding:12px 14px;background:#fff7e0;border-radius:10px;color:#713f12;"><strong>To do:</strong> ${escapeHtml(action)}</p>`
+      : "",
+  ].join("");
   const html = emailLayout({
-    preview: lines[0] || subject,
+    preview: intro || lines[0] || subject,
     eyebrow: "Team update",
     title: subject,
-    body: lines.map((line) => p(escapeHtml(line))).join(""),
+    body,
     action: { href: appUrl("/dashboard/programme-learners"), label: "Open programme learners" },
     footerNote: "Sent automatically by the website.",
+    signoff: "",
   });
   return safeSend({ to: TEAM_EMAIL(), subject: `[SOEA] ${subject}`, html, kind: "team_note" });
+}
+
+// ── People who started but did not finish ────────────────────────────────────
+
+export async function finishSigningUp({ user, step }) {
+  const second = step >= 2;
+  const html = emailLayout({
+    preview: "Your free class is still waiting for you.",
+    eyebrow: "Pick up where you left off",
+    title: second ? "Are you still thinking about it?" : "You are one step away",
+    body: `
+      ${p(`Hi ${firstName(user)}, you made your ${BRAND_NAME} account${second ? " a few days ago" : ""}, but you have not started learning yet.`)}
+      ${p("The easiest place to begin is free: Lesson 1 of <strong>The Eventpreneur</strong>, on structure, niche and positioning for your events business.")}
+      ${p(`Ready for more? Our 2027 Hybrid Programme gives you every course, live virtual classes and mentorship. Intake 1 begins on 19 January 2027, and registration closes on 12 January at 12 noon.`)}
+    `,
+    action: { href: appUrl("/free-class"), label: "Start the free class" },
+    secondary: `<a href="${escapeHtml(appUrl("/join"))}" style="color:#a16207;font-weight:700;">See the hybrid programme</a>`,
+    footerNote: `You are receiving this because you made an account with ${BRAND_NAME}.`,
+    signoff: "Yours in Events,",
+  });
+  return safeSend({
+    to: user.email,
+    subject: second ? "Your free class is still waiting" : "You are one step away from your first class",
+    html,
+    kind: `signup_nudge_${step}`,
+  });
+}
+
+export async function finishCheckout({ user, course }) {
+  const html = emailLayout({
+    preview: `You did not finish enrolling in ${course.title}.`,
+    eyebrow: "Finish enrolling",
+    title: `Do you still want ${course.title}?`,
+    body: `
+      ${p(`Hi ${firstName(user)}, you started enrolling in <strong>${escapeHtml(course.title)}</strong> but the payment was not completed.`)}
+      ${p("If something went wrong at checkout, you can try again in a minute. If you would like help, just reply to this email.")}
+    `,
+    action: { href: appUrl(`/courses/${course.id}`), label: "Finish enrolling" },
+    signoff: "Here to help,",
+  });
+  return safeSend({
+    to: user.email,
+    subject: `Finish enrolling in ${course.title}`,
+    html,
+    kind: "checkout_nudge",
+  });
 }

@@ -29,8 +29,10 @@ import {
   startDashboardPayment,
   syncProgrammeAccess,
   updateAccessSettings,
+  editProgrammeEnrolment,
 } from "../services/programmes.js";
 import { runDailyJob } from "../services/dailyJob.js";
+import { ensureModuleQuizzes } from "../services/quizBank.js";
 import * as notify from "../services/notifications.js";
 import { addMonths } from "../services/programmes.js";
 
@@ -288,6 +290,27 @@ router.post("/admin/learners/:id/payments", protect, strictAdminOnly, async (req
   }
 });
 
+// PATCH /api/programmes/admin/learners/:id — correct programme, intake, phone, name, total paid.
+router.patch("/admin/learners/:id", protect, strictAdminOnly, async (req, res, next) => {
+  try {
+    const pe = await loadForAdmin(req.params.id);
+    if (!pe) return res.status(404).json({ error: "Not found" });
+    const { programmeSlug, intake, phone, name, amountPaid } = req.body || {};
+    const { programme } = await editProgrammeEnrolment(pe, {
+      programmeSlug,
+      intake,
+      phone,
+      name,
+      amountPaid,
+      adminId: req.user.id,
+    });
+    res.json({ message: `Saved. They are on the ${programme.name}.`, status: pe.status });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
+});
+
 // PATCH /api/programmes/admin/learners/:id/access — { instalmentsGranted, manualBilling }
 router.patch("/admin/learners/:id/access", protect, strictAdminOnly, async (req, res, next) => {
   try {
@@ -323,6 +346,17 @@ router.post("/admin/learners/:id/pause", protect, strictAdminOnly, async (req, r
     if (!pe) return res.status(404).json({ error: "Not found" });
     await pauseEnrolment(pe, pe.Programme);
     res.json({ message: "Access paused", status: pe.status });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/programmes/admin/load-quizzes — add the end-of-module quizzes to any
+// programme course that has none (after courses are tagged, for example).
+router.post("/admin/load-quizzes", protect, strictAdminOnly, async (_req, res, next) => {
+  try {
+    const added = await ensureModuleQuizzes();
+    res.json({ added, message: added.length ? `Added ${added.length} quizzes` : "Every module already has a quiz" });
   } catch (err) {
     next(err);
   }
@@ -440,9 +474,20 @@ router.post("/admin/test-emails", protect, strictAdminOnly, async (req, res, nex
       courseCompleted: await notify.courseCompleted({ user, course: sample, nextCourse: next }),
       nudge3: await notify.inactivityNudge({ user, days: 3, course: sample }),
       nudge7: await notify.inactivityNudge({ user, days: 7, course: sample }),
+      finishSigningUp: await notify.finishSigningUp({ user, step: 1 }),
+      finishCheckout: await notify.finishCheckout({ user, course: sample }),
       teamNote: await notify.teamNote({
-        subject: "Test: new programme enrolment",
-        lines: [`This is a test sent by ${user.name}. Real team notes look like this.`],
+        subject: `New programme enrolment: ${user.name} (test)`,
+        intro: `This is a test sent by ${user.name}. Real team notes look like this.`,
+        rows: [
+          ["Name", user.name],
+          ["Email", user.email],
+          ["Programme", programme.name],
+          ["This payment", `₦${programme.instalmentAmount.toLocaleString("en-NG")}`],
+          ["Paid so far", `₦${programme.instalmentAmount.toLocaleString("en-NG")} of ₦${programme.price.toLocaleString("en-NG")}`],
+          ["Next due", addMonths(new Date(), 1).toDateString()],
+          ["Status", "Active"],
+        ],
       }),
     };
     const failed = Object.entries(results)

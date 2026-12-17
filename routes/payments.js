@@ -8,6 +8,7 @@ import Payment from "../models/Payment.js";
 import User from "../models/User.js";
 import BookPreorder from "../models/BookPreorder.js";
 import { applyPreorderPaystackResult } from "./preorders.js";
+import ProgrammePayment from "../models/ProgrammePayment.js";
 import {
   handleInvoiceFailed,
   handleProgrammeCharge,
@@ -769,6 +770,35 @@ router.get("/admin/revenue", protect, adminOnly, async (req, res, next) => {
       }),
     ]);
 
+    // Programme (hybrid) payments are part of revenue for the whole school.
+    let programmeTotal = 0;
+    let programmeMonth = 0;
+    let programmeCount = 0;
+    if (!scoped) {
+      const [pTotal, pMonth, pMonthly, pCount] = await Promise.all([
+        ProgrammePayment.sum("amount", { where: { status: "success" } }),
+        ProgrammePayment.sum("amount", { where: { status: "success", paidAt: { [Op.gte]: startOfMonth } } }),
+        ProgrammePayment.findAll({
+          where: { status: "success", paidAt: { [Op.gte]: twelveMonthsAgo } },
+          attributes: [
+            [sequelize.fn("to_char", sequelize.col("paidAt"), "YYYY-MM"), "month"],
+            [sequelize.fn("SUM", sequelize.col("amount")), "revenue"],
+          ],
+          group: ["month"],
+          raw: true,
+        }),
+        ProgrammePayment.count({ where: { status: "success", kind: { [Op.ne]: "adjustment" } } }),
+      ]);
+      programmeTotal = Number(pTotal) || 0;
+      programmeMonth = Number(pMonth) || 0;
+      programmeCount = pCount;
+      for (const row of pMonthly) {
+        const existing = monthlyRows.find((r) => r.month === row.month);
+        if (existing) existing.revenue = Number(existing.revenue) + Number(row.revenue);
+        else monthlyRows.push(row);
+      }
+    }
+
     const monthMap = new Map(monthlyRows.map((r) => [r.month, Number(r.revenue)]));
     const monthly = [];
     for (let i = 11; i >= 0; i--) {
@@ -786,9 +816,12 @@ router.get("/admin/revenue", protect, adminOnly, async (req, res, next) => {
       statusBreakdown[r.status] = Number(r.count);
     });
 
+    statusBreakdown.success += programmeCount;
+
     res.json({
-      totalRevenue: Number(totalRevenue) || 0,
-      currentMonthRevenue: Number(currentMonthRevenue) || 0,
+      totalRevenue: (Number(totalRevenue) || 0) + programmeTotal,
+      currentMonthRevenue: (Number(currentMonthRevenue) || 0) + programmeMonth,
+      programmeRevenue: programmeTotal,
       monthly,
       statusBreakdown,
     });

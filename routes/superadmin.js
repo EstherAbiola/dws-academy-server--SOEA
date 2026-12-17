@@ -1,3 +1,6 @@
+import ProgrammePayment from "../models/ProgrammePayment.js";
+import ProgrammeEnrollment from "../models/ProgrammeEnrollment.js";
+import Programme from "../models/Programme.js";
 import express from "express";
 import crypto from "crypto";
 import User from "../models/User.js";
@@ -415,6 +418,32 @@ router.get("/instructors/:id", protect, superAdminOnly, async (req, res, next) =
 });
 
 // GET /api/superadmin/stats — platform-wide or instructor-specific stats
+/** Headline numbers for the hybrid programmes, for the admin dashboard. */
+async function programmeStats() {
+  const now = Date.now();
+  const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+  const live = await ProgrammeEnrollment.findAll({
+    where: { status: { [Op.ne]: "cancelled" } },
+    attributes: ["status", "nextDueAt", "manualBilling", "amountPaid"],
+  });
+  const collectedThisMonth =
+    Number(
+      await ProgrammePayment.sum("amount", {
+        where: { status: "success", paidAt: { [Op.gte]: startOfMonth } },
+      }),
+    ) || 0;
+  return {
+    learners: live.length,
+    paidInFull: live.filter((p) => p.status === "paid").length,
+    paused: live.filter((p) => p.status === "paused").length,
+    dueThisWeek: live.filter(
+      (p) => p.status === "active" && !p.manualBilling && p.nextDueAt && new Date(p.nextDueAt).getTime() <= now + 7 * 86400000,
+    ).length,
+    collected: live.reduce((sum, p) => sum + Number(p.amountPaid), 0),
+    collectedThisMonth,
+  };
+}
+
 router.get("/stats", protect, strictAdminOnly, async (req, res, next) => {
   try {
     let totalUsers, totalAdmins, totalCourses, totalEnrollments, totalCompleted, totalLessons, totalQuizzes, activeUsers, totalRevenue;
@@ -440,8 +469,27 @@ router.get("/stats", protect, strictAdminOnly, async (req, res, next) => {
         Quiz.count(),
         Payment.sum("amount", { where: { status: "success" } }),
       ]);
-      totalRevenue = Number(totalRevenue) || 0;
-      activeUsers = totalUsers;
+      // Programme (hybrid) payments count towards revenue too.
+      totalRevenue =
+        (Number(totalRevenue) || 0) +
+        (Number(await ProgrammePayment.sum("amount", { where: { status: "success" } })) || 0);
+      activeUsers = await User.count({
+        where: { role: "user", lastActiveAt: { [Op.gte]: new Date(Date.now() - 7 * 86400000) } },
+      });
+
+      const recentProgrammePayments = await ProgrammePayment.findAll({
+        where: { status: "success", kind: { [Op.ne]: "adjustment" } },
+        limit: 5,
+        order: [["paidAt", "DESC"]],
+        include: [{ model: ProgrammeEnrollment, include: [{ model: User, attributes: ["name"] }, { model: Programme, attributes: ["name"] }] }],
+      });
+      recentProgrammePayments.forEach((pp) => {
+        recentActivity.push({
+          activity: `Paid ₦${Number(pp.amount).toLocaleString("en-NG")} towards ${pp.ProgrammeEnrollment?.Programme?.name || "a programme"}`,
+          user: pp.ProgrammeEnrollment?.User?.name || "Learner",
+          date: pp.paidAt || pp.createdAt,
+        });
+      });
 
       // Fetch platform-wide recent activity: recent enrollments
       const recentEnrollments = await Enrollment.findAll({
@@ -579,6 +627,12 @@ router.get("/stats", protect, strictAdminOnly, async (req, res, next) => {
       activeUsers,
       totalCompleted,
       totalRevenue,
+      programme: req.user.role === "super-admin" ? await programmeStats() : null,
+      totalPayments:
+        req.user.role === "super-admin"
+          ? (await Payment.count({ where: { status: "success" } })) +
+            (await ProgrammePayment.count({ where: { status: "success", kind: { [Op.ne]: "adjustment" } } }))
+          : undefined,
       completionRate:
         totalEnrollments > 0
           ? Math.round((totalCompleted / totalEnrollments) * 100)

@@ -124,7 +124,7 @@ export function instalmentsCovered(programme, amountPaid) {
   );
 }
 
-/** Instalments' worth of modules to open: what's paid, or more if the team granted it. */
+/** Instalments' worth of modules to open: what is paid, or more if the team granted it. */
 export function effectiveInstalments(programme, pe) {
   return Math.min(
     programme.instalmentCount,
@@ -178,7 +178,7 @@ export function isOverdueForPause(pe, now = new Date()) {
  * or unlocks them to match the programme's status. Returns the courses that were
  * newly opened.
  */
-export async function syncProgrammeAccess(pe, programme, { transaction } = {}) {
+export async function syncProgrammeAccess(pe, programme, { transaction, prune = false } = {}) {
   const modules = new Set(unlockedModules(programme, pe));
   const courses = await Course.findAll({
     where: { programmeModule: { [Op.between]: [1, MODULE_COUNT] } },
@@ -204,6 +204,20 @@ export async function syncProgrammeAccess(pe, programme, { transaction } = {}) {
       // Already enrolled on their own (a course bought separately): leave it
       // unlinked, so a missed programme payment never locks what they bought.
     }
+  }
+
+  if (prune) {
+    // After the team changes someone's programme or payments: take away programme
+    // courses their payments no longer cover (finished courses are always kept).
+    const keep = courses.filter((c) => modules.has(c.programmeModule)).map((c) => c.id);
+    await Enrollment.destroy({
+      where: {
+        programmeEnrollmentId: pe.id,
+        isCompleted: false,
+        ...(keep.length ? { courseId: { [Op.notIn]: keep } } : {}),
+      },
+      transaction,
+    });
   }
 
   const locked = pe.status === "paused" || pe.status === "cancelled";
@@ -352,10 +366,9 @@ export async function stopSubscriptions(pe, programme) {
     );
     await notify.teamNote({
       subject: "Check a Paystack subscription",
-      lines: [
-        `Learner ${pe.userId} has paid ${programme.name} in full, but the website could not stop their monthly subscription.`,
-        "Please cancel it in Paystack (Customers → Subscriptions) so their card is not charged again.",
-      ],
+      intro: `A learner has paid the ${programme.name} in full, but the website could not stop their monthly subscription.`,
+      rows: [["Learner ID", pe.userId], ["Programme", programme.name]],
+      action: "Cancel it in Paystack (Customers → Subscriptions) so their card is not charged again.",
     });
   }
 }
@@ -511,16 +524,28 @@ export async function notifyAfterPayment({ user, programme, result, amount, acco
   } else {
     await notify.programmePaymentReceived({ user, programme, pe, summary, amount, result });
   }
+  const naira = (n) => `₦${Math.round(Number(n) || 0).toLocaleString("en-NG")}`;
   await notify.teamNote({
     subject: `${result.firstPayment ? "New programme enrolment" : "Programme payment"}: ${user.name}`,
-    lines: [
-      `${user.name} (${user.email}${pe.phone ? `, ${pe.phone}` : ""}) paid ₦${Number(amount).toLocaleString("en-NG")} for ${programme.name}.`,
-      `Paid so far: ₦${Number(pe.amountPaid).toLocaleString("en-NG")} of ₦${programme.price.toLocaleString("en-NG")}. Status: ${pe.status}.`,
-      result.overpaid
-        ? "They had already paid in full, so this is an overpayment: check Paystack and refund it."
-        : "",
-      pe.intake ? `Intake: ${pe.intake}.` : "",
-    ].filter(Boolean),
+    intro: result.firstPayment
+      ? `${user.name} has joined the ${programme.name}.`
+      : `${user.name} has made a payment towards the ${programme.name}.`,
+    rows: [
+      ["Name", user.name],
+      ["Email", user.email],
+      ["Phone", pe.phone],
+      ["Programme", programme.name],
+      ["Intake", pe.intake],
+      ["This payment", naira(amount)],
+      ["Paid so far", `${naira(pe.amountPaid)} of ${naira(programme.price)}`],
+      ["Balance", naira(Math.max(0, programme.price - Number(pe.amountPaid)))],
+      ["Next due", pe.manualBilling ? "Managed by the team" : pe.nextDueAt ? new Date(pe.nextDueAt).toDateString() : "Nothing due"],
+      ["Status", pe.status === "paid" ? "Paid in full" : pe.status === "paused" ? "Paused" : "Active"],
+      ["How", pe.source === "admin" ? "Added by the team" : pe.paymentMode === "full" ? "Paystack, in full" : "Paystack, monthly"],
+    ],
+    action: result.overpaid
+      ? "They had already paid in full, so this is an overpayment. Check Paystack and refund it."
+      : "",
   });
 }
 
@@ -720,8 +745,8 @@ export async function resumeEnrolment(pe, programme, { extendDays = 0 } = {}) {
 }
 
 /**
- * Paystack's `invoice.payment_failed`: a monthly card charge didn't go through and
- * Paystack won't retry it. Tell the learner how to pay, and tell the team.
+ * Paystack's `invoice.payment_failed`: a monthly card charge did not go through and
+ * Paystack will not retry it. Tell the learner how to pay, and tell the team.
  */
 export async function handleInvoiceFailed(data) {
   const email = String(data?.customer?.email || "").trim().toLowerCase();
@@ -750,10 +775,15 @@ export async function handleInvoiceFailed(data) {
   await notify.programmePaymentFailed({ user, programme: pe.Programme, summary });
   await notify.teamNote({
     subject: `Card payment failed: ${user.name}`,
-    lines: [
-      `Paystack couldn't charge ${user.name} (${user.email}${pe.phone ? `, ${pe.phone}` : ""}) for their ${pe.Programme.name} instalment.`,
-      "They've been emailed a link to pay from their dashboard. Access pauses automatically if it's still unpaid 3 days after the due date.",
+    intro: `Paystack could not charge ${user.name}'s card for their monthly instalment.`,
+    rows: [
+      ["Name", user.name],
+      ["Email", user.email],
+      ["Phone", pe.phone],
+      ["Programme", pe.Programme.name],
     ],
+    lines: ["They have been emailed a link to pay from their dashboard."],
+    action: "Access pauses automatically if it is still unpaid 3 days after the due date. A quick WhatsApp message often helps.",
   });
   return { handled: true };
 }
@@ -776,4 +806,74 @@ export async function updateAccessSettings(pe, programme, { instalmentsGranted, 
   }
   await pe.save();
   return syncProgrammeAccess(pe, programme);
+}
+
+/**
+ * The team corrects a learner's details: their programme (for example 500k chosen by
+ * mistake instead of 350k), intake, phone, name, or the total they have paid so far.
+ * A change to the total is recorded as an adjustment, so the payment history adds up.
+ */
+export async function editProgrammeEnrolment(pe, { programmeSlug, intake, phone, name, amountPaid, adminId }) {
+  let programme = await Programme.findByPk(pe.programmeId);
+  if (programmeSlug && programmeSlug !== programme.slug) {
+    const next = await Programme.findOne({ where: { slug: programmeSlug } });
+    if (!next) {
+      const err = new Error("Choose a programme");
+      err.status = 400;
+      throw err;
+    }
+    const clash = await ProgrammeEnrollment.findOne({
+      where: { userId: pe.userId, programmeId: next.id, id: { [Op.ne]: pe.id } },
+    });
+    if (clash) {
+      const err = new Error(`They are already on the ${next.name}.`);
+      err.status = 409;
+      throw err;
+    }
+    pe.programmeId = next.id;
+    pe.instalmentsGranted = Math.min(Number(pe.instalmentsGranted) || 0, next.instalmentCount);
+    programme = next;
+  }
+  if (intake !== undefined) pe.intake = String(intake);
+  if (phone !== undefined) pe.phone = String(phone);
+  if (name) {
+    await User.update({ name: String(name).trim() }, { where: { id: pe.userId } });
+  }
+
+  if (amountPaid !== undefined && amountPaid !== "" && amountPaid !== null) {
+    const total = Math.round(Number(amountPaid));
+    if (!Number.isFinite(total) || total < 0) {
+      const err = new Error("Enter the total they have paid");
+      err.status = 400;
+      throw err;
+    }
+    const delta = total - Number(pe.amountPaid);
+    if (delta !== 0) {
+      await ProgrammePayment.create({
+        programmeEnrollmentId: pe.id,
+        reference: `adjust-${crypto.randomUUID()}`,
+        kind: "adjustment",
+        amount: delta,
+        status: "success",
+        paidAt: new Date(),
+        recordedBy: adminId || null,
+        note: "Total corrected by the team",
+      });
+      pe.amountPaid = total;
+      if (!pe.startedAt && total > 0) pe.startedAt = new Date();
+    }
+  }
+
+  pe.instalmentsPaid = effectiveInstalments(programme, pe);
+  pe.nextDueAt = computeNextDue(programme, pe);
+  if (isFullyPaid(programme, pe.amountPaid)) {
+    pe.status = "paid";
+    pe.pausedAt = null;
+  } else if (pe.status === "paid" || pe.status === "paused") {
+    pe.status = !pe.manualBilling && isOverdueForPause(pe) ? "paused" : "active";
+    if (pe.status === "active") pe.pausedAt = null;
+  }
+  await pe.save();
+  await syncProgrammeAccess(pe, programme, { prune: true });
+  return { pe, programme };
 }
