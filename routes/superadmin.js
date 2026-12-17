@@ -628,6 +628,11 @@ router.get("/stats", protect, strictAdminOnly, async (req, res, next) => {
       totalCompleted,
       totalRevenue,
       programme: req.user.role === "super-admin" ? await programmeStats() : null,
+      totalPayments:
+        req.user.role === "super-admin"
+          ? (await Payment.count({ where: { status: "success" } })) +
+            (await ProgrammePayment.count({ where: { status: "success", kind: { [Op.ne]: "adjustment" } } }))
+          : undefined,
       completionRate:
         totalEnrollments > 0
           ? Math.round((totalCompleted / totalEnrollments) * 100)
