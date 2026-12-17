@@ -49,7 +49,8 @@ const Enrollment = (await import("../models/Enrollment.js")).default;
 const User = (await import("../models/User.js")).default;
 const ProgrammeEnrollment = (await import("../models/ProgrammeEnrollment.js")).default;
 const ProgrammePayment = (await import("../models/ProgrammePayment.js")).default;
-const { ensureProgrammes, addMonths, classifyCharge } = await import("../services/programmes.js");
+const { ensureProgrammes, addMonths, classifyCharge, programmeSummary } = await import("../services/programmes.js");
+const Programme = (await import("../models/Programme.js")).default;
 const { runDailyJob } = await import("../services/dailyJob.js");
 
 const courses = [];
@@ -526,6 +527,55 @@ describe("Module quizzes", () => {
   });
 });
 
+describe("Batch 4", () => {
+  it("sends the welcome email again from the admin", async () => {
+    const pe = await ProgrammeEnrollment.findOne({
+      include: [{ model: User, where: { email: "past.payer@example.com" } }],
+    });
+    sent.length = 0;
+    const res = await request(app)
+      .post(`/api/programmes/admin/learners/${pe.id}/resend-welcome`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    assert.equal(res.status, 200);
+    const mail = sent.find((m) => m.to === "past.payer@example.com");
+    assert.ok(mail && /Welcome/.test(mail.subject));
+    assert.match(mail.html, /Forgot password/, "never signed in, so it explains how to set a password");
+  });
+
+  it("puts the logo inside the email as an inline image", async () => {
+    const original = globalThis.fetch;
+    const key = process.env.RESEND_API_KEY;
+    process.env.RESEND_API_KEY = "re_test";
+    let body;
+    globalThis.fetch = async (_url, init) => {
+      body = JSON.parse(init.body);
+      return new Response(JSON.stringify({ id: "x" }), { status: 200 });
+    };
+    try {
+      await realEmail.sendEmail({ to: "a@example.com", subject: "Hi", html: realEmail.emailLayout({ title: "Hi", body: "<p>Hello</p>" }) });
+    } finally {
+      globalThis.fetch = original;
+      process.env.RESEND_API_KEY = key;
+    }
+    assert.equal(body.attachments[0].content_id, "soea-logo");
+    assert.ok(body.attachments[0].content.length > 1000);
+  });
+
+  it("tells My Programme which modules are coming soon or not published", async () => {
+    const pe = await ProgrammeEnrollment.findOne({ include: [{ model: Programme }] });
+    const summary = await programmeSummary(pe, pe.Programme);
+    for (const m of summary.modules) {
+      assert.equal(m.comingSoon, [6, 8].includes(m.number));
+      assert.equal(typeof m.published, "boolean");
+    }
+  });
+
+  it("gives new certificates a SOEA- code", async () => {
+    const src = (await import("fs")).readFileSync(new URL("../routes/certificates.js", import.meta.url), "utf8");
+    assert.match(src, /`SOEA-\$\{/);
+  });
+});
+
 describe("Email wording", () => {
   it("uses full words, the logo and a sign-off", async () => {
     sent.length = 0;
@@ -534,7 +584,7 @@ describe("Email wording", () => {
     for (const m of sent) {
       const text = `${m.subject} ${m.html.replace(/<[^>]+>/g, " ")}`;
       assert.doesNotMatch(text, /\b\w+(n't|'re|'ve|'ll)\b/i, `contraction in "${m.subject}"`);
-      assert.match(m.html, /soea-email-logo\.png/);
+      assert.match(m.html, /cid:soea-logo/);
     }
     assert.ok(sent.some((m) => /Yours in Events,/.test(m.html)));
   });

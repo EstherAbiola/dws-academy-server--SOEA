@@ -1,4 +1,5 @@
 import express from "express";
+import { plural } from "../utils/plural.js";
 import crypto from "crypto";
 import { Op } from "sequelize";
 import User from "../models/User.js";
@@ -311,6 +312,31 @@ router.patch("/admin/learners/:id", protect, strictAdminOnly, async (req, res, n
   }
 });
 
+// POST /api/programmes/admin/learners/:id/resend-welcome — sends the welcome email again,
+// with the learner's current programme and payments (for example after an edit).
+router.post("/admin/learners/:id/resend-welcome", protect, strictAdminOnly, async (req, res, next) => {
+  try {
+    const pe = await loadForAdmin(req.params.id);
+    if (!pe || !pe.User) return res.status(404).json({ error: "Not found" });
+    const summary = await programmeSummary(pe, pe.Programme);
+    const sent = await notify.programmeWelcome({
+      user: pe.User,
+      programme: pe.Programme,
+      pe,
+      summary,
+      amount: summary.amountPaid,
+      // Someone who has never signed in still needs the "set your password" line.
+      accountCreated: !pe.User.lastActiveAt,
+    });
+    if (sent?.failed) {
+      return res.status(502).json({ error: `The email could not be sent: ${sent.message}` });
+    }
+    res.json({ message: `Welcome email sent again to ${pe.User.email}.` });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // PATCH /api/programmes/admin/learners/:id/access — { instalmentsGranted, manualBilling }
 router.patch("/admin/learners/:id/access", protect, strictAdminOnly, async (req, res, next) => {
   try {
@@ -356,7 +382,7 @@ router.post("/admin/learners/:id/pause", protect, strictAdminOnly, async (req, r
 router.post("/admin/load-quizzes", protect, strictAdminOnly, async (_req, res, next) => {
   try {
     const added = await ensureModuleQuizzes();
-    res.json({ added, message: added.length ? `Added ${added.length} quizzes` : "Every module already has a quiz" });
+    res.json({ added, message: added.length ? `Added or updated ${plural(added.length, "quiz", "quizzes")}` : "Every module already has a quiz" });
   } catch (err) {
     next(err);
   }
