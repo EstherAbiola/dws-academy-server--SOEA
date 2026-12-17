@@ -96,8 +96,10 @@ export function emailLayout({
   action,
   secondary,
   footerNote,
+  signoff = "Yours in Events,",
 }) {
   const currentYear = new Date().getFullYear();
+  const logo = appUrl("/soea-email-logo.png");
 
   return `<!doctype html>
 <html lang="en">
@@ -114,15 +116,10 @@ export function emailLayout({
         <td align="center">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:620px;background:#ffffff;border:1px solid #e4e4e7;border-radius:18px;overflow:hidden;box-shadow:0 16px 40px rgba(24,24,27,0.08);">
             <tr>
-              <td style="background:#111111;padding:28px 32px;">
-                <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                  <tr>
-                    <td>
-                      <div style="display:inline-block;width:44px;height:44px;border-radius:12px;background:#facc15;text-align:center;line-height:44px;font-weight:800;font-size:18px;color:#111111;">S</div>
-                    </td>
-                    <td align="right" style="font-size:14px;font-weight:700;color:#facc15;letter-spacing:0.02em;">${BRAND_NAME}</td>
-                  </tr>
-                </table>
+              <td align="center" style="background:#ffffff;padding:24px 32px 8px;border-bottom:4px solid #facc15;">
+                <a href="${appUrl("/")}" style="text-decoration:none;">
+                  <img src="${logo}" width="150" height="150" alt="${BRAND_NAME}" style="display:block;width:150px;height:150px;border:0;outline:none;">
+                </a>
               </td>
             </tr>
             <tr>
@@ -154,10 +151,20 @@ export function emailLayout({
             </tr>`
       : ""
     }
+            ${signoff
+      ? `<tr>
+              <td style="padding:0 32px 30px;font-size:16px;line-height:1.6;color:#3f3f46;">
+                <p style="margin:0;">${escapeHtml(signoff)}</p>
+                <p style="margin:4px 0 0;font-weight:800;color:#111111;">The SOEA Team</p>
+                <p style="margin:0;font-size:14px;color:#71717a;">School of Events Africa</p>
+              </td>
+            </tr>`
+      : ""
+    }
             <tr>
               <td style="padding:22px 32px;background:#fafafa;border-top:1px solid #e4e4e7;">
                 <p style="margin:0 0 8px;font-size:13px;line-height:1.6;color:#71717a;">${escapeHtml(footerNote || "If you did not request this email, you can safely ignore it.")}</p>
-                <p style="margin:0 0 8px;font-size:13px;line-height:1.6;color:#71717a;">Questions? Reply to this email or WhatsApp us on ${HELP_LINE}.</p>
+                <p style="margin:0 0 8px;font-size:13px;line-height:1.6;color:#71717a;">Do you have a question? Reply to this email or send us a WhatsApp message on ${HELP_LINE}.</p>
                 <p style="margin:0;font-size:12px;color:#a1a1aa;">Copyright ${currentYear} ${BRAND_NAME}. All rights reserved.</p>
               </td>
             </tr>

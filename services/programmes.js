@@ -124,7 +124,7 @@ export function instalmentsCovered(programme, amountPaid) {
   );
 }
 
-/** Instalments' worth of modules to open: what's paid, or more if the team granted it. */
+/** Instalments' worth of modules to open: what is paid, or more if the team granted it. */
 export function effectiveInstalments(programme, pe) {
   return Math.min(
     programme.instalmentCount,
@@ -366,9 +366,9 @@ export async function stopSubscriptions(pe, programme) {
     );
     await notify.teamNote({
       subject: "Check a Paystack subscription",
-      intro: `A learner has paid the ${programme.name} in full, but the website couldn't stop their monthly subscription.`,
+      intro: `A learner has paid the ${programme.name} in full, but the website could not stop their monthly subscription.`,
       rows: [["Learner ID", pe.userId], ["Programme", programme.name]],
-      action: "Cancel it in Paystack (Customers → Subscriptions) so their card isn't charged again.",
+      action: "Cancel it in Paystack (Customers → Subscriptions) so their card is not charged again.",
     });
   }
 }
@@ -745,8 +745,8 @@ export async function resumeEnrolment(pe, programme, { extendDays = 0 } = {}) {
 }
 
 /**
- * Paystack's `invoice.payment_failed`: a monthly card charge didn't go through and
- * Paystack won't retry it. Tell the learner how to pay, and tell the team.
+ * Paystack's `invoice.payment_failed`: a monthly card charge did not go through and
+ * Paystack will not retry it. Tell the learner how to pay, and tell the team.
  */
 export async function handleInvoiceFailed(data) {
   const email = String(data?.customer?.email || "").trim().toLowerCase();
@@ -775,15 +775,15 @@ export async function handleInvoiceFailed(data) {
   await notify.programmePaymentFailed({ user, programme: pe.Programme, summary });
   await notify.teamNote({
     subject: `Card payment failed: ${user.name}`,
-    intro: `Paystack couldn't charge ${user.name}'s card for their monthly instalment.`,
+    intro: `Paystack could not charge ${user.name}'s card for their monthly instalment.`,
     rows: [
       ["Name", user.name],
       ["Email", user.email],
       ["Phone", pe.phone],
       ["Programme", pe.Programme.name],
     ],
-    lines: ["They've been emailed a link to pay from their dashboard."],
-    action: "Access pauses automatically if it's still unpaid 3 days after the due date. A quick WhatsApp message often helps.",
+    lines: ["They have been emailed a link to pay from their dashboard."],
+    action: "Access pauses automatically if it is still unpaid 3 days after the due date. A quick WhatsApp message often helps.",
   });
   return { handled: true };
 }
@@ -810,7 +810,7 @@ export async function updateAccessSettings(pe, programme, { instalmentsGranted, 
 
 /**
  * The team corrects a learner's details: their programme (for example 500k chosen by
- * mistake instead of 350k), intake, phone, name, or the total they've paid so far.
+ * mistake instead of 350k), intake, phone, name, or the total they have paid so far.
  * A change to the total is recorded as an adjustment, so the payment history adds up.
  */
 export async function editProgrammeEnrolment(pe, { programmeSlug, intake, phone, name, amountPaid, adminId }) {
@@ -843,7 +843,7 @@ export async function editProgrammeEnrolment(pe, { programmeSlug, intake, phone,
   if (amountPaid !== undefined && amountPaid !== "" && amountPaid !== null) {
     const total = Math.round(Number(amountPaid));
     if (!Number.isFinite(total) || total < 0) {
-      const err = new Error("Enter the total they've paid");
+      const err = new Error("Enter the total they have paid");
       err.status = 400;
       throw err;
     }

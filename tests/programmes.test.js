@@ -262,7 +262,7 @@ describe("Programmes: missed payments", () => {
       customer: { email },
     });
     assert.equal(res.status, 200);
-    assert.ok(sent.some((m) => m.to === email && /didn't go through/.test(m.subject)));
+    assert.ok(sent.some((m) => m.to === email && /did not go through/.test(m.subject)));
   });
 });
 
@@ -487,5 +487,40 @@ describe("Admin dashboard revenue", () => {
     assert.equal(res.status, 200);
     assert.ok(res.body.totalRevenue >= 500000);
     assert.ok(res.body.programme.learners > 0);
+  });
+});
+
+describe("Module quizzes", () => {
+  it("adds a five-question quiz to each programme course once, and never replaces one", async () => {
+    const { ensureModuleQuizzes, QUIZ_BANK } = await import("../services/quizBank.js");
+    const Quiz = (await import("../models/Quiz.js")).default;
+    assert.equal(QUIZ_BANK.length, 11);
+    for (const entry of QUIZ_BANK) {
+      assert.equal(entry.questions.length, 5);
+      for (const qn of entry.questions) {
+        assert.equal(qn.options.length, 4);
+        assert.ok(qn.correctIndex >= 0 && qn.correctIndex < 4);
+        assert.doesNotMatch(`${qn.text} ${qn.options.join(" ")} ${qn.explanation}`, /n't|'re|'ve|'ll\b/, "full words, no contractions");
+      }
+    }
+    const first = await ensureModuleQuizzes();
+    assert.equal(first.length, 11);
+    const again = await ensureModuleQuizzes();
+    assert.equal(again.length, 0, "running twice adds nothing");
+    assert.ok((await Quiz.count()) >= 11);
+  });
+});
+
+describe("Email wording", () => {
+  it("uses full words, the logo and a sign-off", async () => {
+    sent.length = 0;
+    await request(app).post("/api/programmes/admin/test-emails").set("Authorization", `Bearer ${adminToken}`);
+    assert.ok(sent.length >= 13);
+    for (const m of sent) {
+      const text = `${m.subject} ${m.html.replace(/<[^>]+>/g, " ")}`;
+      assert.doesNotMatch(text, /\b\w+(n't|'re|'ve|'ll)\b/i, `contraction in "${m.subject}"`);
+      assert.match(m.html, /soea-email-logo\.png/);
+    }
+    assert.ok(sent.some((m) => /Yours in Events,/.test(m.html)));
   });
 });

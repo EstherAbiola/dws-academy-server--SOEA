@@ -32,6 +32,7 @@ import {
   editProgrammeEnrolment,
 } from "../services/programmes.js";
 import { runDailyJob } from "../services/dailyJob.js";
+import { ensureModuleQuizzes } from "../services/quizBank.js";
 import * as notify from "../services/notifications.js";
 import { addMonths } from "../services/programmes.js";
 
@@ -303,7 +304,7 @@ router.patch("/admin/learners/:id", protect, strictAdminOnly, async (req, res, n
       amountPaid,
       adminId: req.user.id,
     });
-    res.json({ message: `Saved. They're on the ${programme.name}.`, status: pe.status });
+    res.json({ message: `Saved. They are on the ${programme.name}.`, status: pe.status });
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
     next(err);
@@ -345,6 +346,17 @@ router.post("/admin/learners/:id/pause", protect, strictAdminOnly, async (req, r
     if (!pe) return res.status(404).json({ error: "Not found" });
     await pauseEnrolment(pe, pe.Programme);
     res.json({ message: "Access paused", status: pe.status });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/programmes/admin/load-quizzes — add the end-of-module quizzes to any
+// programme course that has none (after courses are tagged, for example).
+router.post("/admin/load-quizzes", protect, strictAdminOnly, async (_req, res, next) => {
+  try {
+    const added = await ensureModuleQuizzes();
+    res.json({ added, message: added.length ? `Added ${added.length} quizzes` : "Every module already has a quiz" });
   } catch (err) {
     next(err);
   }

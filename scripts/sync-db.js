@@ -17,6 +17,7 @@ import "../models/ProgrammeEnrollment.js";
 import "../models/ProgrammePayment.js";
 import "../models/EmailLog.js";
 import { ensureProgrammes } from "../services/programmes.js";
+import { ensureModuleQuizzes } from "../services/quizBank.js";
 
 // Make sure associations are set up before syncing
 setupCourseAssociations(User);
@@ -28,6 +29,14 @@ async function runSync() {
     await sequelize.sync({ alter: true });
     // The two hybrid programmes and their Paystack links (services/programmes.js).
     await ensureProgrammes();
+    // End-of-module quizzes for the 11 programme modules (never replaces a quiz
+    // the team already has). A problem here must not stop the deploy.
+    try {
+      const added = await ensureModuleQuizzes();
+      if (added.length) console.log(`Added module quizzes: ${added.join(", ")}`);
+    } catch (err) {
+      console.error("Could not add module quizzes:", err?.message);
+    }
     console.log("Database schema synced successfully via CI/CD!");
     process.exit(0);
   } catch (error) {

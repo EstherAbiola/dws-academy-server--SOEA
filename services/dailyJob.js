@@ -22,7 +22,7 @@ import {
 const DAY = 86400000;
 const DUE_SOON_DAYS = 3;
 const NUDGE_DAYS = [3, 7];
-// Don't nudge people who have been away longer than this: they get no more emails.
+// Do not nudge people who have been away longer than this: they get no more emails.
 const NUDGE_MAX_DAYS = 30;
 
 async function once({ key, kind, user }, send) {
@@ -60,7 +60,7 @@ export async function runDailyJob(now = new Date()) {
         await notify.programmePaused({ user, programme, summary });
         await notify.teamNote({
           subject: `Access paused: ${user.name}`,
-          intro: `${user.name} hasn't paid instalment ${instalment} of the ${programme.name}, so their lessons are paused.`,
+          intro: `${user.name} has not paid instalment ${instalment} of the ${programme.name}, so their lessons are paused.`,
           rows: [
             ["Name", user.name],
             ["Email", user.email],
@@ -180,8 +180,8 @@ async function sendSignupNudges(now) {
 }
 
 /**
- * Someone started paying for a course but didn't finish (the checkout is still
- * pending or was abandoned, and they aren't enrolled): one reminder, once.
+ * Someone started paying for a course but did not finish (the checkout is still
+ * pending or was abandoned, and they are not enrolled): one reminder, once.
  */
 async function sendCheckoutNudges(now) {
   const payments = await Payment.findAll({
