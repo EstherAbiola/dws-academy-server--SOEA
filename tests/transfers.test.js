@@ -223,6 +223,56 @@ describe("Bank transfers", () => {
     assert.equal(order.channel, "bank_transfer");
   });
 
+  it("lets a sponsor pay for several people, and onboards each of them", async () => {
+    const people = [
+      { name: "Ife One", email: "ife1@example.com" },
+      { name: "Ife Two", email: "ife2@example.com", phone: "0812" },
+    ];
+    const bad = await request(app)
+      .post("/api/transfers")
+      .field("name", "Sponsor Sam").field("email", "sam@example.com").field("phone", "0813")
+      .field("payingFor", "programme").field("programmeSlug", "hybrid-3-month").field("option", "instalment")
+      .field("amount", "175000").field("people", JSON.stringify(people))
+      .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
+    assert.equal(bad.status, 400, "one instalment is not enough for two people");
+    assert.match(bad.body.error, /₦350,000 for 2 people/);
+
+    const res = await request(app)
+      .post("/api/transfers")
+      .field("name", "Sponsor Sam").field("email", "sam@example.com").field("phone", "0813")
+      .field("payingFor", "programme").field("programmeSlug", "hybrid-3-month").field("option", "full")
+      .field("people", JSON.stringify(people))
+      .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const claim = await TransferClaim.findOne({ where: { email: "sam@example.com" } });
+    assert.equal(claim.amount, 700000);
+
+    const list = await request(app).get("/api/transfers/admin").set("Authorization", `Bearer ${adminToken}`);
+    assert.match(list.body.find((c) => c.id === claim.id).item, /for 2 people/);
+
+    sent.length = 0;
+    const ok = await request(app).post(`/api/transfers/admin/${claim.id}/approve`).set("Authorization", `Bearer ${adminToken}`);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    for (const p of people) {
+      const user = await User.findOne({ where: { email: p.email } });
+      const pe = await ProgrammeEnrollment.findOne({ where: { userId: user.id } });
+      assert.equal(Number(pe.amountPaid), 350000);
+      assert.ok(sent.some((m) => m.to === p.email && /Welcome/.test(m.subject)));
+    }
+    assert.ok(sent.some((m) => m.to === "sam@example.com" && /sponsorship is confirmed/.test(m.subject)));
+    assert.equal(await User.count({ where: { email: "sam@example.com" } }), 0, "the sponsor does not get an account");
+  });
+
+  it("refuses sponsored people without a valid email", async () => {
+    const res = await request(app)
+      .post("/api/transfers")
+      .field("name", "Sponsor Sue").field("email", "sue@example.com").field("phone", "0814")
+      .field("payingFor", "course").field("courseIds", paidCourse.id)
+      .field("people", JSON.stringify([{ name: "No Email", email: "" }]))
+      .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
+    assert.equal(res.status, 400);
+  });
+
   it("enrols a course payer on Approve, and emails a rejection with the reason", async () => {
     const a = await TransferClaim.create({
       name: "Bola Ade", email: "bola@example.com", phone: "0805", payingFor: "course",

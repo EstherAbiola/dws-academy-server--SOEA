@@ -449,3 +449,23 @@ export async function transferRejected({ claim, item, reason }) {
   });
   return safeSend({ to: claim.email, subject: "We could not confirm your transfer yet", html, kind: "transfer_rejected" });
 }
+
+/** To a sponsor, once their transfer for other people is approved. */
+export async function sponsorConfirmed({ claim, item, people }) {
+  const list = people
+    .map((p) => `<li style="margin:0 0 6px;">${escapeHtml(p.name)} (${escapeHtml(p.email)})</li>`)
+    .join("");
+  const html = emailLayout({
+    preview: "Your sponsorship is confirmed.",
+    eyebrow: "Sponsorship confirmed",
+    title: "Thank you, your sponsorship is confirmed",
+    body: `
+      ${p(`Hi ${escapeHtml(String(claim.name).split(" ")[0])}, we have confirmed your payment for <strong>${escapeHtml(item)}</strong>.`)}
+      ${p("Each person below now has their own account and access, and we have sent them a welcome email with their login details:")}
+      <ul style="margin:0 0 16px;padding-left:20px;">${list}</ul>
+      ${p("Thank you for investing in their growth.")}
+    `,
+    signoff: "With gratitude,",
+  });
+  return safeSend({ to: claim.email, subject: "Your sponsorship is confirmed", html, kind: "sponsor_confirmed" });
+}

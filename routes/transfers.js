@@ -42,6 +42,32 @@ const OPTION = { full: "full payment", instalment: "instalment" };
 const BOOK_TITLE = "Money on the Table";
 const naira = (n) => `₦${Math.round(Number(n)).toLocaleString("en-NG")}`;
 
+/** Who the payment is for: the sponsored people, or the payer themselves. */
+const beneficiaries = (claim) =>
+  claim.people?.length ? claim.people : [{ name: claim.name, email: claim.email, phone: claim.phone }];
+const forWhom = (claim) =>
+  claim.people?.length ? ` for ${claim.people.length} ${claim.people.length === 1 ? "person" : "people"}` : "";
+
+/** Reads and checks the sponsored people sent with the form (a JSON list). */
+function readPeople(raw) {
+  if (!raw) return [];
+  let list;
+  try {
+    list = typeof raw === "string" ? JSON.parse(raw) : raw;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(list) || list.length < 1 || list.length > 20) return null;
+  const people = list.map((p) => ({
+    name: String(p?.name || "").trim().slice(0, 200),
+    email: String(p?.email || "").trim().toLowerCase().slice(0, 200),
+    phone: String(p?.phone || "").trim().slice(0, 50),
+  }));
+  if (people.some((p) => !p.name || !EMAIL_RE.test(p.email))) return null;
+  if (new Set(people.map((p) => p.email)).size !== people.length) return null;
+  return people;
+}
+
 async function describe(claim) {
   if (claim.payingFor === "book") {
     return `${BOOK_TITLE} (${claim.bookQuantity} ${claim.bookQuantity === 1 ? "copy" : "copies"})`;
@@ -49,11 +75,11 @@ async function describe(claim) {
   if (claim.payingFor === "course") {
     const ids = idsOf(claim);
     const courses = ids.length ? await Course.findAll({ where: { id: ids }, attributes: ["title"] }) : [];
-    return courses.length ? courses.map((c) => c.title).join(", ") : "a course";
+    return (courses.length ? courses.map((c) => c.title).join(", ") : "a course") + forWhom(claim);
   }
   const programme = await Programme.findOne({ where: { slug: claim.programmeSlug } });
   const name = programme ? programme.name : "the Hybrid Programme";
-  return OPTION[claim.option] ? `${name} (${OPTION[claim.option]})` : name;
+  return (OPTION[claim.option] ? `${name} (${OPTION[claim.option]})` : name) + forWhom(claim);
 }
 
 // GET /api/transfers/bank-details — PUBLIC: the account to pay into.
@@ -81,6 +107,14 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
     const typed = Math.round(Number(String(amount || "").replace(/[^\d.]/g, "")));
     let paid;
     let copies = 0;
+    // Sponsoring: the amount covers every person on the list (books use copies instead).
+    const people = payingFor === "book" ? [] : readPeople(req.body?.people);
+    if (people === null) {
+      return res.status(400).json({
+        error: "Please give a name and a different, valid email address for each person you are paying for (up to 20).",
+      });
+    }
+    const count = people.length || 1;
     if (payingFor === "programme") {
       const programme = await Programme.findOne({ where: { slug: programmeSlug || "" } });
       if (!programme || !OPTION[option]) {
@@ -88,14 +122,16 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
       }
       const price = Number(programme.price);
       if (option === "full") {
-        paid = price;
+        paid = price * count;
       } else {
-        const minimum = Math.round(price / programme.instalmentCount);
+        const minimum = Math.round(price / programme.instalmentCount) * count;
         if (!Number.isFinite(typed) || typed < minimum) {
-          return res.status(400).json({ error: `An instalment must be at least ${naira(minimum)}.` });
+          return res.status(400).json({
+            error: `An instalment must be at least ${naira(minimum)}${count > 1 ? ` for ${count} people` : ""}.`,
+          });
         }
-        if (typed > price) {
-          return res.status(400).json({ error: `The most you can pay is the full ${naira(price)}.` });
+        if (typed > price * count) {
+          return res.status(400).json({ error: `The most you can pay is the full ${naira(price * count)}.` });
         }
         paid = typed;
       }
@@ -104,7 +140,7 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
       if (!courseIds.length || found.length !== courseIds.length) {
         return res.status(400).json({ error: "Please choose the course or courses you paid for." });
       }
-      paid = found.reduce((n, c) => n + Number(c.price || 0), 0);
+      paid = found.reduce((n, c) => n + Number(c.price || 0), 0) * count;
     } else if (payingFor === "book") {
       copies = Math.max(1, Math.min(100, parseInt(quantity, 10) || 1));
       if (!String(deliveryDetails || "").trim()) {
@@ -130,6 +166,7 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
       courseIds: payingFor === "course" ? courseIds : [],
       option: payingFor === "programme" && OPTION[option] ? option : "",
       bookQuantity: copies,
+      people,
       deliveryDetails: payingFor === "book" ? String(deliveryDetails).slice(0, 2000) : "",
       amount: paid,
       paidOn: paidOn || null,
@@ -150,6 +187,7 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
         ["Paying for", item],
         ["Amount", naira(claim.amount)],
         ["Deliver to", claim.deliveryDetails],
+        ["Paying for", people.length ? people.map((p) => `${p.name} (${p.email})`).join(", ") : ""],
         ["Paid on", claim.paidOn || ""],
         ["Note", claim.note],
       ],
@@ -183,10 +221,11 @@ router.get("/admin", protect, strictAdminOnly, async (req, res, next) => {
             c.payingFor === "book"
               ? `${BOOK_TITLE} (${c.bookQuantity} ${c.bookQuantity === 1 ? "copy" : "copies"})`
               : c.payingFor === "course"
-              ? idsOf(c).map((id) => courses.find((x) => x.id === id)?.title).filter(Boolean).join(", ") || "A course"
+              ? (idsOf(c).map((id) => courses.find((x) => x.id === id)?.title).filter(Boolean).join(", ") || "A course") +
+                forWhom(c)
               : `${programmes.find((x) => x.slug === c.programmeSlug)?.name || "Hybrid Programme"}${
                   OPTION[c.option] ? ` (${OPTION[c.option]})` : ""
-                }`,
+                }${forWhom(c)}`,
         })),
       ),
     );
@@ -221,46 +260,59 @@ router.post("/admin/:id/approve", protect, strictAdminOnly, async (req, res, nex
     } else if (claim.payingFor === "course") {
       const courses = await Course.findAll({ where: { id: idsOf(claim) } });
       if (!courses.length) return res.status(404).json({ error: "Those courses no longer exist." });
-      const { user } = await findOrCreateLearner({ email: claim.email, name: claim.name });
-      for (const course of courses) {
-        const [, created] = await Enrollment.findOrCreate({
-          where: { userId: user.id, courseId: course.id },
-          defaults: { userId: user.id, courseId: course.id },
-        });
-        if (created) await notify.courseEnrolled({ user, course, via: "admin" });
+      for (const person of beneficiaries(claim)) {
+        const { user } = await findOrCreateLearner({ email: person.email, name: person.name });
+        for (const course of courses) {
+          const [, created] = await Enrollment.findOrCreate({
+            where: { userId: user.id, courseId: course.id },
+            defaults: { userId: user.id, courseId: course.id },
+          });
+          if (created) await notify.courseEnrolled({ user, course, via: "admin" });
+        }
       }
     } else {
       const programme = await Programme.findOne({ where: { slug: claim.programmeSlug } });
       if (!programme) return res.status(404).json({ error: "That programme no longer exists." });
-      const existingUser = await User.findOne({ where: { email: claim.email } });
-      const pe = existingUser
-        ? await ProgrammeEnrollment.findOne({ where: { userId: existingUser.id, programmeId: programme.id } })
-        : null;
-      if (pe && Number(pe.amountPaid) > 0) {
-        // Already on the programme: this transfer is another instalment.
-        const result = await creditProgrammePayment({
-          pe,
-          programme,
-          reference: `transfer-${claim.id}`,
-          kind: "transfer",
-          amount,
-          paidAt: claim.paidOn ? new Date(claim.paidOn) : new Date(),
-          recordedBy: req.user.id,
-          note: `Bank transfer, approved from receipt ${claim.id}`,
-        });
-        await notifyAfterPayment({ user: existingUser, programme, result, amount });
-      } else {
-        await adminEnrolLearner({
-          name: claim.name,
-          email: claim.email,
-          phone: claim.phone,
-          programmeSlug: claim.programmeSlug,
-          amountPaid: amount,
-          paidAt: claim.paidOn || undefined,
-          note: `Bank transfer, approved from receipt ${claim.id}`,
-          adminId: req.user.id,
-        });
+      const people = beneficiaries(claim);
+      // The payment is shared equally; any odd naira goes to the first person.
+      const share = Math.floor(amount / people.length);
+      for (const [i, person] of people.entries()) {
+        const personAmount = i === 0 ? amount - share * (people.length - 1) : share;
+        const existingUser = await User.findOne({ where: { email: person.email } });
+        const pe = existingUser
+          ? await ProgrammeEnrollment.findOne({ where: { userId: existingUser.id, programmeId: programme.id } })
+          : null;
+        const note = `Bank transfer${claim.people?.length ? ` sponsored by ${claim.name} (${claim.email})` : ""}, approved from receipt ${claim.id}`;
+        if (pe && Number(pe.amountPaid) > 0) {
+          // Already on the programme: this transfer is another instalment.
+          const result = await creditProgrammePayment({
+            pe,
+            programme,
+            reference: `transfer-${claim.id}-${i}`,
+            kind: "transfer",
+            amount: personAmount,
+            paidAt: claim.paidOn ? new Date(claim.paidOn) : new Date(),
+            recordedBy: req.user.id,
+            note,
+          });
+          await notifyAfterPayment({ user: existingUser, programme, result, amount: personAmount });
+        } else {
+          await adminEnrolLearner({
+            name: person.name,
+            email: person.email,
+            phone: person.phone,
+            programmeSlug: claim.programmeSlug,
+            amountPaid: personAmount,
+            paidAt: claim.paidOn || undefined,
+            note,
+            adminId: req.user.id,
+          });
+        }
       }
+    }
+
+    if (claim.people?.length) {
+      await notify.sponsorConfirmed({ claim, item, people: claim.people });
     }
 
     await claim.update({
