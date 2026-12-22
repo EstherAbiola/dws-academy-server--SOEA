@@ -34,13 +34,18 @@ const receiptUpload = memoryUpload({
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const idsOf = (claim) => (claim.courseIds?.length ? claim.courseIds : claim.courseId ? [claim.courseId] : []);
+const OPTION = { full: "full payment", instalment: "instalment" };
+
 async function describe(claim) {
   if (claim.payingFor === "course") {
-    const course = claim.courseId ? await Course.findByPk(claim.courseId, { attributes: ["title"] }) : null;
-    return course ? course.title : "a course";
+    const ids = idsOf(claim);
+    const courses = ids.length ? await Course.findAll({ where: { id: ids }, attributes: ["title"] }) : [];
+    return courses.length ? courses.map((c) => c.title).join(", ") : "a course";
   }
   const programme = await Programme.findOne({ where: { slug: claim.programmeSlug } });
-  return programme ? programme.name : "the Hybrid Programme";
+  const name = programme ? programme.name : "the Hybrid Programme";
+  return OPTION[claim.option] ? `${name} (${OPTION[claim.option]})` : name;
 }
 
 // GET /api/transfers/bank-details — PUBLIC: the account to pay into.
@@ -51,8 +56,11 @@ router.get("/bank-details", (_req, res) => {
 // POST /api/transfers — PUBLIC: someone who paid by transfer sends their receipt.
 router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
   try {
-    const { name, email, phone, payingFor = "programme", programmeSlug, courseId, amount, paidOn, note } =
+    const { name, email, phone, payingFor = "programme", programmeSlug, option, amount, paidOn, note } =
       req.body || {};
+    // One course id, or several (sent as repeated fields or a comma-separated list).
+    const courseIds = [...new Set([req.body?.courseIds, req.body?.courseId].flat().filter(Boolean)
+      .flatMap((v) => String(v).split(",")).map((v) => v.trim()).filter(Boolean))];
     const cleanEmail = String(email || "").trim().toLowerCase();
     if (!String(name || "").trim() || !EMAIL_RE.test(cleanEmail)) {
       return res.status(400).json({ error: "Please enter your full name and a valid email address." });
@@ -69,8 +77,9 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
         return res.status(400).json({ error: "Please choose the programme you paid for." });
       }
     } else if (payingFor === "course") {
-      if (!courseId || !(await Course.findByPk(courseId))) {
-        return res.status(400).json({ error: "Please choose the course you paid for." });
+      const found = courseIds.length ? await Course.count({ where: { id: courseIds } }) : 0;
+      if (!courseIds.length || found !== courseIds.length) {
+        return res.status(400).json({ error: "Please choose the course or courses you paid for." });
       }
     } else {
       return res.status(400).json({ error: "Please choose what you paid for." });
@@ -86,7 +95,9 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
       phone: String(phone).trim(),
       payingFor,
       programmeSlug: payingFor === "programme" ? programmeSlug : null,
-      courseId: payingFor === "course" ? courseId : null,
+      courseId: payingFor === "course" ? courseIds[0] : null,
+      courseIds: payingFor === "course" ? courseIds : [],
+      option: payingFor === "programme" && OPTION[option] ? option : "",
       amount: paid,
       paidOn: paidOn || null,
       note: String(note || "").slice(0, 2000),
@@ -124,7 +135,7 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
 router.get("/admin", protect, strictAdminOnly, async (req, res, next) => {
   try {
     const claims = await TransferClaim.findAll({ order: [["createdAt", "DESC"]], limit: 500 });
-    const courseIds = [...new Set(claims.map((c) => c.courseId).filter(Boolean))];
+    const courseIds = [...new Set(claims.flatMap(idsOf))];
     const courses = courseIds.length
       ? await Course.findAll({ where: { id: courseIds }, attributes: ["id", "title"] })
       : [];
@@ -136,8 +147,10 @@ router.get("/admin", protect, strictAdminOnly, async (req, res, next) => {
           receiptUrl: await getFileUrl(c.receiptFileId, c.receiptUrl),
           item:
             c.payingFor === "course"
-              ? courses.find((x) => x.id === c.courseId)?.title || "A course"
-              : programmes.find((x) => x.slug === c.programmeSlug)?.name || "Hybrid Programme",
+              ? idsOf(c).map((id) => courses.find((x) => x.id === id)?.title).filter(Boolean).join(", ") || "A course"
+              : `${programmes.find((x) => x.slug === c.programmeSlug)?.name || "Hybrid Programme"}${
+                  OPTION[c.option] ? ` (${OPTION[c.option]})` : ""
+                }`,
         })),
       ),
     );
@@ -158,14 +171,16 @@ router.post("/admin/:id/approve", protect, strictAdminOnly, async (req, res, nex
     const item = await describe(claim);
 
     if (claim.payingFor === "course") {
-      const course = await Course.findByPk(claim.courseId);
-      if (!course) return res.status(404).json({ error: "That course no longer exists." });
+      const courses = await Course.findAll({ where: { id: idsOf(claim) } });
+      if (!courses.length) return res.status(404).json({ error: "Those courses no longer exist." });
       const { user } = await findOrCreateLearner({ email: claim.email, name: claim.name });
-      const [, created] = await Enrollment.findOrCreate({
-        where: { userId: user.id, courseId: course.id },
-        defaults: { userId: user.id, courseId: course.id },
-      });
-      if (created) await notify.courseEnrolled({ user, course, via: "admin" });
+      for (const course of courses) {
+        const [, created] = await Enrollment.findOrCreate({
+          where: { userId: user.id, courseId: course.id },
+          defaults: { userId: user.id, courseId: course.id },
+        });
+        if (created) await notify.courseEnrolled({ user, course, via: "admin" });
+      }
     } else {
       const programme = await Programme.findOne({ where: { slug: claim.programmeSlug } });
       if (!programme) return res.status(404).json({ error: "That programme no longer exists." });

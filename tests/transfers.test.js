@@ -82,6 +82,7 @@ describe("Bank transfers", () => {
       .field("phone", "08030000000")
       .field("payingFor", "programme")
       .field("programmeSlug", "hybrid-3-month")
+      .field("option", "full")
       .field("amount", "₦350,000")
       .attach("receipt", receipt, { filename: "receipt.pdf", contentType: "application/pdf" });
     assert.equal(res.status, 201, JSON.stringify(res.body));
@@ -110,6 +111,53 @@ describe("Bank transfers", () => {
       .post(`/api/transfers/admin/${claim.id}/approve`)
       .set("Authorization", `Bearer ${adminToken}`);
     assert.equal(again.status, 409, "cannot be approved twice");
+  });
+
+  it("takes one receipt for several courses and enrols them in all of them", async () => {
+    const second = await createCourse({ title: "Second paid course", pricingType: "paid", price: 20000, createdBy: admin.id });
+    const res = await request(app)
+      .post("/api/transfers")
+      .field("name", "Dayo Bello")
+      .field("email", "dayo@example.com")
+      .field("phone", "0807")
+      .field("payingFor", "course")
+      .field("courseIds", paidCourse.id)
+      .field("courseIds", second.id)
+      .field("amount", "50000")
+      .attach("receipt", receipt, { filename: "r.png", contentType: "image/png" });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const list = await request(app).get("/api/transfers/admin").set("Authorization", `Bearer ${adminToken}`);
+    const claim = list.body.find((c) => c.email === "dayo@example.com");
+    assert.match(claim.item, /Paid course/);
+    assert.match(claim.item, /Second paid course/);
+    const ok = await request(app)
+      .post(`/api/transfers/admin/${claim.id}/approve`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    assert.equal(ok.status, 200);
+    const dayo = await User.findOne({ where: { email: "dayo@example.com" } });
+    assert.equal(await Enrollment.count({ where: { userId: dayo.id } }), 2);
+  });
+
+  it("counts an instalment transfer as an instalment", async () => {
+    const res = await request(app)
+      .post("/api/transfers")
+      .field("name", "Efe Ola")
+      .field("email", "efe@example.com")
+      .field("phone", "0808")
+      .field("payingFor", "programme")
+      .field("programmeSlug", "hybrid-3-month")
+      .field("option", "instalment")
+      .field("amount", "175000")
+      .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
+    assert.equal(res.status, 201);
+    const list = await request(app).get("/api/transfers/admin").set("Authorization", `Bearer ${adminToken}`);
+    const claim = list.body.find((c) => c.email === "efe@example.com");
+    assert.match(claim.item, /instalment/);
+    await request(app).post(`/api/transfers/admin/${claim.id}/approve`).set("Authorization", `Bearer ${adminToken}`);
+    const efe = await User.findOne({ where: { email: "efe@example.com" } });
+    const pe = await ProgrammeEnrollment.findOne({ where: { userId: efe.id } });
+    assert.equal(Number(pe.amountPaid), 175000);
+    assert.equal(pe.paymentMode, "instalment");
   });
 
   it("enrols a course payer on Approve, and emails a rejection with the reason", async () => {
