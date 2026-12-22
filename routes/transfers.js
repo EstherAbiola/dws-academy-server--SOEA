@@ -17,6 +17,8 @@ import {
 } from "../services/programmes.js";
 import * as notify from "../services/notifications.js";
 import { BANK_DETAILS } from "../services/bankTransfer.js";
+import BookPreorder from "../models/BookPreorder.js";
+import { PRICE_PER_COPY_NGN, applyPreorderPaystackResult } from "./preorders.js";
 
 /**
  * Bank transfers, for people whose Paystack payment does not go through.
@@ -37,7 +39,13 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const idsOf = (claim) => (claim.courseIds?.length ? claim.courseIds : claim.courseId ? [claim.courseId] : []);
 const OPTION = { full: "full payment", instalment: "instalment" };
 
+const BOOK_TITLE = "Money on the Table";
+const naira = (n) => `₦${Math.round(Number(n)).toLocaleString("en-NG")}`;
+
 async function describe(claim) {
+  if (claim.payingFor === "book") {
+    return `${BOOK_TITLE} (${claim.bookQuantity} ${claim.bookQuantity === 1 ? "copy" : "copies"})`;
+  }
   if (claim.payingFor === "course") {
     const ids = idsOf(claim);
     const courses = ids.length ? await Course.findAll({ where: { id: ids }, attributes: ["title"] }) : [];
@@ -56,7 +64,7 @@ router.get("/bank-details", (_req, res) => {
 // POST /api/transfers — PUBLIC: someone who paid by transfer sends their receipt.
 router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
   try {
-    const { name, email, phone, payingFor = "programme", programmeSlug, option, amount, paidOn, note } =
+    const { name, email, phone, payingFor = "programme", programmeSlug, option, amount, paidOn, note, quantity, deliveryDetails } =
       req.body || {};
     // One course id, or several (sent as repeated fields or a comma-separated list).
     const courseIds = [...new Set([req.body?.courseIds, req.body?.courseId].flat().filter(Boolean)
@@ -68,22 +76,45 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
     if (!String(phone || "").trim()) {
       return res.status(400).json({ error: "Please enter your phone number." });
     }
-    const paid = Math.round(Number(String(amount || "").replace(/[^\d.]/g, "")));
-    if (!Number.isFinite(paid) || paid <= 0) {
-      return res.status(400).json({ error: "Please enter the amount you transferred." });
-    }
+    // The amount is worked out from what they chose. Only an instalment can be more than
+    // the set figure (paying ahead), never less, and never more than the full price.
+    const typed = Math.round(Number(String(amount || "").replace(/[^\d.]/g, "")));
+    let paid;
+    let copies = 0;
     if (payingFor === "programme") {
-      if (!(await Programme.findOne({ where: { slug: programmeSlug || "" } }))) {
-        return res.status(400).json({ error: "Please choose the programme you paid for." });
+      const programme = await Programme.findOne({ where: { slug: programmeSlug || "" } });
+      if (!programme || !OPTION[option]) {
+        return res.status(400).json({ error: "Please choose the programme and how you paid (in full or an instalment)." });
+      }
+      const price = Number(programme.price);
+      if (option === "full") {
+        paid = price;
+      } else {
+        const minimum = Math.round(price / programme.instalmentCount);
+        if (!Number.isFinite(typed) || typed < minimum) {
+          return res.status(400).json({ error: `An instalment must be at least ${naira(minimum)}.` });
+        }
+        if (typed > price) {
+          return res.status(400).json({ error: `The most you can pay is the full ${naira(price)}.` });
+        }
+        paid = typed;
       }
     } else if (payingFor === "course") {
-      const found = courseIds.length ? await Course.count({ where: { id: courseIds } }) : 0;
-      if (!courseIds.length || found !== courseIds.length) {
+      const found = courseIds.length ? await Course.findAll({ where: { id: courseIds }, attributes: ["id", "price"] }) : [];
+      if (!courseIds.length || found.length !== courseIds.length) {
         return res.status(400).json({ error: "Please choose the course or courses you paid for." });
       }
+      paid = found.reduce((n, c) => n + Number(c.price || 0), 0);
+    } else if (payingFor === "book") {
+      copies = Math.max(1, Math.min(100, parseInt(quantity, 10) || 1));
+      if (!String(deliveryDetails || "").trim()) {
+        return res.status(400).json({ error: "Please tell us where to deliver your book." });
+      }
+      paid = copies * PRICE_PER_COPY_NGN;
     } else {
       return res.status(400).json({ error: "Please choose what you paid for." });
     }
+    if (!(paid > 0)) return res.status(400).json({ error: "Please choose what you paid for." });
     if (!req.file) {
       return res.status(400).json({ error: "Please attach your payment receipt (a photo, screenshot or PDF)." });
     }
@@ -98,6 +129,8 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
       courseId: payingFor === "course" ? courseIds[0] : null,
       courseIds: payingFor === "course" ? courseIds : [],
       option: payingFor === "programme" && OPTION[option] ? option : "",
+      bookQuantity: copies,
+      deliveryDetails: payingFor === "book" ? String(deliveryDetails).slice(0, 2000) : "",
       amount: paid,
       paidOn: paidOn || null,
       note: String(note || "").slice(0, 2000),
@@ -115,7 +148,8 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
         ["Email", claim.email],
         ["Phone", claim.phone],
         ["Paying for", item],
-        ["Amount", `₦${claim.amount.toLocaleString("en-NG")}`],
+        ["Amount", naira(claim.amount)],
+        ["Deliver to", claim.deliveryDetails],
         ["Paid on", claim.paidOn || ""],
         ["Note", claim.note],
       ],
@@ -146,7 +180,9 @@ router.get("/admin", protect, strictAdminOnly, async (req, res, next) => {
           ...c.toJSON(),
           receiptUrl: await getFileUrl(c.receiptFileId, c.receiptUrl),
           item:
-            c.payingFor === "course"
+            c.payingFor === "book"
+              ? `${BOOK_TITLE} (${c.bookQuantity} ${c.bookQuantity === 1 ? "copy" : "copies"})`
+              : c.payingFor === "course"
               ? idsOf(c).map((id) => courses.find((x) => x.id === id)?.title).filter(Boolean).join(", ") || "A course"
               : `${programmes.find((x) => x.slug === c.programmeSlug)?.name || "Hybrid Programme"}${
                   OPTION[c.option] ? ` (${OPTION[c.option]})` : ""
@@ -170,7 +206,19 @@ router.post("/admin/:id/approve", protect, strictAdminOnly, async (req, res, nex
     const amount = Math.round(Number(req.body?.amount || claim.amount));
     const item = await describe(claim);
 
-    if (claim.payingFor === "course") {
+    if (claim.payingFor === "book") {
+      const preorder = await BookPreorder.create({
+        fullName: claim.name,
+        email: claim.email,
+        whatsapp: claim.phone,
+        quantity: claim.bookQuantity || 1,
+        deliveryDetails: claim.deliveryDetails,
+        reference: `transfer-${claim.id}`,
+        amount,
+        metadata: { source: "bank_transfer", transferClaimId: claim.id },
+      });
+      await applyPreorderPaystackResult(preorder, { status: "success", channel: "bank_transfer", paid_at: claim.paidOn || undefined });
+    } else if (claim.payingFor === "course") {
       const courses = await Course.findAll({ where: { id: idsOf(claim) } });
       if (!courses.length) return res.status(404).json({ error: "Those courses no longer exist." });
       const { user } = await findOrCreateLearner({ email: claim.email, name: claim.name });

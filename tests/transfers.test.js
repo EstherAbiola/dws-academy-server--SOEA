@@ -68,6 +68,7 @@ describe("Bank transfers", () => {
       .field("phone", "0803")
       .field("payingFor", "programme")
       .field("programmeSlug", "hybrid-3-month")
+      .field("option", "full")
       .field("amount", "350000");
     assert.equal(res.status, 400);
     assert.match(res.body.error, /receipt/);
@@ -158,6 +159,68 @@ describe("Bank transfers", () => {
     const pe = await ProgrammeEnrollment.findOne({ where: { userId: efe.id } });
     assert.equal(Number(pe.amountPaid), 175000);
     assert.equal(pe.paymentMode, "instalment");
+  });
+
+  it("never takes less than an instalment, allows paying ahead, and never more than the full price", async () => {
+    const send = (amount) =>
+      request(app)
+        .post("/api/transfers")
+        .field("name", "Funmi Ade")
+        .field("email", "funmi@example.com")
+        .field("phone", "0809")
+        .field("payingFor", "programme")
+        .field("programmeSlug", "professional-year")
+        .field("option", "instalment")
+        .field("amount", amount)
+        .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
+    const low = await send("100000");
+    assert.equal(low.status, 400);
+    assert.match(low.body.error, /at least ₦166,667/);
+    const high = await send("600000");
+    assert.equal(high.status, 400);
+    assert.equal((await send("215000")).status, 201, "paying ahead is fine");
+    const claim = await TransferClaim.findOne({ where: { email: "funmi@example.com" } });
+    assert.equal(claim.amount, 215000);
+  });
+
+  it("uses the set price for a full payment or courses, whatever is typed", async () => {
+    const res = await request(app)
+      .post("/api/transfers")
+      .field("name", "Gbenga Oke")
+      .field("email", "gbenga@example.com")
+      .field("phone", "0810")
+      .field("payingFor", "programme")
+      .field("programmeSlug", "professional-year")
+      .field("option", "full")
+      .field("amount", "100")
+      .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
+    assert.equal(res.status, 201);
+    assert.equal((await TransferClaim.findOne({ where: { email: "gbenga@example.com" } })).amount, 500000);
+  });
+
+  it("takes a book payment and records the pre-order on Approve", async () => {
+    const BookPreorder = (await import("../models/BookPreorder.js")).default;
+    const noAddress = await request(app)
+      .post("/api/transfers")
+      .field("name", "Hauwa Musa").field("email", "hauwa@example.com").field("phone", "0811")
+      .field("payingFor", "book").field("quantity", "2")
+      .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
+    assert.equal(noAddress.status, 400);
+    const res = await request(app)
+      .post("/api/transfers")
+      .field("name", "Hauwa Musa").field("email", "hauwa@example.com").field("phone", "0811")
+      .field("payingFor", "book").field("quantity", "2").field("deliveryDetails", "12 Allen Avenue, Ikeja")
+      .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
+    assert.equal(res.status, 201);
+    const claim = await TransferClaim.findOne({ where: { email: "hauwa@example.com" } });
+    assert.equal(claim.amount, 30000);
+    sent.length = 0;
+    const ok = await request(app).post(`/api/transfers/admin/${claim.id}/approve`).set("Authorization", `Bearer ${adminToken}`);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    const order = await BookPreorder.findOne({ where: { email: "hauwa@example.com" } });
+    assert.equal(order.status, "success");
+    assert.equal(order.quantity, 2);
+    assert.equal(order.channel, "bank_transfer");
   });
 
   it("enrols a course payer on Approve, and emails a rejection with the reason", async () => {

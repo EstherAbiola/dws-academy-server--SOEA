@@ -13,12 +13,15 @@ const TransferClaim = sequelize.define(
     name: { type: DataTypes.STRING, allowNull: false },
     email: { type: DataTypes.STRING, allowNull: false },
     phone: { type: DataTypes.STRING, allowNull: false, defaultValue: "" },
-    /** "programme" or "course". */
+    /** "programme", "course" or "book". */
     payingFor: { type: DataTypes.STRING, allowNull: false, defaultValue: "programme" },
     programmeSlug: { type: DataTypes.STRING, allowNull: true },
     courseId: { type: DataTypes.UUID, allowNull: true },
     /** Every course paid for on this receipt (one receipt can cover several courses). */
     courseIds: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] },
+    /** For the book: how many copies, and where to send them. */
+    bookQuantity: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    deliveryDetails: { type: DataTypes.TEXT, allowNull: false, defaultValue: "" },
     /** For the programme: "full" or "instalment", as the payer chose it. */
     option: { type: DataTypes.STRING, allowNull: false, defaultValue: "" },
     amount: { type: DataTypes.INTEGER, allowNull: false },
