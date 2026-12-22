@@ -16,6 +16,8 @@ import "../models/Programme.js";
 import "../models/ProgrammeEnrollment.js";
 import "../models/ProgrammePayment.js";
 import "../models/EmailLog.js";
+import "../models/TransferClaim.js";
+import "../models/CourseFeedback.js";
 import { ensureProgrammes } from "../services/programmes.js";
 import { ensureModuleQuizzes } from "../services/quizBank.js";
 

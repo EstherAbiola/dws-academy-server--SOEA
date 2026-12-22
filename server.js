@@ -42,6 +42,8 @@ import facultyRoutes from "./routes/faculty.js";
 import contactRoutes from "./routes/contact.js";
 import newsletterRoutes from "./routes/newsletter.js";
 import preorderRoutes from "./routes/preorders.js";
+import transferRoutes from "./routes/transfers.js";
+import feedbackRoutes from "./routes/feedback.js";
 import programmeRoutes from "./routes/programmes.js";
 import { apiLimiter } from "./middleware/rateLimit.js";
 import { uploadErrorHandler } from "./middleware/uploads.js";
@@ -186,6 +188,8 @@ app.use("/api/faculty", facultyRoutes);
 app.use("/api/contact", contactRoutes);
 app.use("/api/newsletter", newsletterRoutes);
 app.use("/api/preorders", preorderRoutes);
+app.use("/api/transfers", transferRoutes);
+app.use("/api/feedback", feedbackRoutes);
 
 app.get("/api/health", (req, res) => res.json({ status: "ok" }));
 app.get("/", (req, res) => res.send("API is running"));

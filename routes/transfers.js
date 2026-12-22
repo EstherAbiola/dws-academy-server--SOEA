@@ -1,0 +1,234 @@
+import express from "express";
+import crypto from "crypto";
+import TransferClaim from "../models/TransferClaim.js";
+import Programme from "../models/Programme.js";
+import ProgrammeEnrollment from "../models/ProgrammeEnrollment.js";
+import Course from "../models/Course.js";
+import Enrollment from "../models/Enrollment.js";
+import User from "../models/User.js";
+import { protect, strictAdminOnly } from "../middleware/auth.js";
+import { memoryUpload } from "../middleware/uploads.js";
+import { uploadFile, getFileUrl } from "../config/storage.js";
+import {
+  adminEnrolLearner,
+  creditProgrammePayment,
+  findOrCreateLearner,
+  notifyAfterPayment,
+} from "../services/programmes.js";
+import * as notify from "../services/notifications.js";
+import { BANK_DETAILS } from "../services/bankTransfer.js";
+
+/**
+ * Bank transfers, for people whose Paystack payment does not go through.
+ * They pay into the school's account and send the receipt from the Join page; the
+ * team checks the money arrived and clicks Approve, which onboards them exactly
+ * like a Paystack payment (account, access and welcome email).
+ */
+const router = express.Router();
+
+const receiptUpload = memoryUpload({
+  fileSize: 8 * 1024 * 1024,
+  allowed: ["image/", "application/pdf"],
+  label: "receipt",
+});
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+async function describe(claim) {
+  if (claim.payingFor === "course") {
+    const course = claim.courseId ? await Course.findByPk(claim.courseId, { attributes: ["title"] }) : null;
+    return course ? course.title : "a course";
+  }
+  const programme = await Programme.findOne({ where: { slug: claim.programmeSlug } });
+  return programme ? programme.name : "the Hybrid Programme";
+}
+
+// GET /api/transfers/bank-details — PUBLIC: the account to pay into.
+router.get("/bank-details", (_req, res) => {
+  res.json(BANK_DETAILS);
+});
+
+// POST /api/transfers — PUBLIC: someone who paid by transfer sends their receipt.
+router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
+  try {
+    const { name, email, phone, payingFor = "programme", programmeSlug, courseId, amount, paidOn, note } =
+      req.body || {};
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    if (!String(name || "").trim() || !EMAIL_RE.test(cleanEmail)) {
+      return res.status(400).json({ error: "Please enter your full name and a valid email address." });
+    }
+    if (!String(phone || "").trim()) {
+      return res.status(400).json({ error: "Please enter your phone number." });
+    }
+    const paid = Math.round(Number(String(amount || "").replace(/[^\d.]/g, "")));
+    if (!Number.isFinite(paid) || paid <= 0) {
+      return res.status(400).json({ error: "Please enter the amount you transferred." });
+    }
+    if (payingFor === "programme") {
+      if (!(await Programme.findOne({ where: { slug: programmeSlug || "" } }))) {
+        return res.status(400).json({ error: "Please choose the programme you paid for." });
+      }
+    } else if (payingFor === "course") {
+      if (!courseId || !(await Course.findByPk(courseId))) {
+        return res.status(400).json({ error: "Please choose the course you paid for." });
+      }
+    } else {
+      return res.status(400).json({ error: "Please choose what you paid for." });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: "Please attach your payment receipt (a photo, screenshot or PDF)." });
+    }
+
+    const file = await uploadFile(req.file, "lms/transfer-receipts");
+    const claim = await TransferClaim.create({
+      name: String(name).trim(),
+      email: cleanEmail,
+      phone: String(phone).trim(),
+      payingFor,
+      programmeSlug: payingFor === "programme" ? programmeSlug : null,
+      courseId: payingFor === "course" ? courseId : null,
+      amount: paid,
+      paidOn: paidOn || null,
+      note: String(note || "").slice(0, 2000),
+      receiptUrl: file.url,
+      receiptFileId: file.id,
+    });
+
+    const item = await describe(claim);
+    await notify.transferReceived({ claim, item });
+    await notify.teamNote({
+      subject: `Bank transfer receipt from ${claim.name}`,
+      intro: "Someone has paid by bank transfer and sent their receipt. Check the money has arrived, then approve it.",
+      rows: [
+        ["Name", claim.name],
+        ["Email", claim.email],
+        ["Phone", claim.phone],
+        ["Paying for", item],
+        ["Amount", `₦${claim.amount.toLocaleString("en-NG")}`],
+        ["Paid on", claim.paidOn || ""],
+        ["Note", claim.note],
+      ],
+      action: "Open Bank transfers in the admin, check the receipt and click Approve.",
+      link: { href: "/dashboard/bank-transfers", label: "Open bank transfers" },
+    });
+
+    res.status(201).json({
+      message: "Thank you. We have received your receipt and will confirm your payment within one working day.",
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/transfers/admin — every receipt, newest first.
+router.get("/admin", protect, strictAdminOnly, async (req, res, next) => {
+  try {
+    const claims = await TransferClaim.findAll({ order: [["createdAt", "DESC"]], limit: 500 });
+    const courseIds = [...new Set(claims.map((c) => c.courseId).filter(Boolean))];
+    const courses = courseIds.length
+      ? await Course.findAll({ where: { id: courseIds }, attributes: ["id", "title"] })
+      : [];
+    const programmes = await Programme.findAll({ attributes: ["slug", "name"] });
+    res.json(
+      await Promise.all(
+        claims.map(async (c) => ({
+          ...c.toJSON(),
+          receiptUrl: await getFileUrl(c.receiptFileId, c.receiptUrl),
+          item:
+            c.payingFor === "course"
+              ? courses.find((x) => x.id === c.courseId)?.title || "A course"
+              : programmes.find((x) => x.slug === c.programmeSlug)?.name || "Hybrid Programme",
+        })),
+      ),
+    );
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/transfers/admin/:id/approve — the money has arrived: onboard them.
+router.post("/admin/:id/approve", protect, strictAdminOnly, async (req, res, next) => {
+  try {
+    const claim = await TransferClaim.findByPk(req.params.id);
+    if (!claim) return res.status(404).json({ error: "Not found" });
+    if (claim.status !== "pending") {
+      return res.status(409).json({ error: `This receipt was already ${claim.status}.` });
+    }
+    const amount = Math.round(Number(req.body?.amount || claim.amount));
+    const item = await describe(claim);
+
+    if (claim.payingFor === "course") {
+      const course = await Course.findByPk(claim.courseId);
+      if (!course) return res.status(404).json({ error: "That course no longer exists." });
+      const { user } = await findOrCreateLearner({ email: claim.email, name: claim.name });
+      const [, created] = await Enrollment.findOrCreate({
+        where: { userId: user.id, courseId: course.id },
+        defaults: { userId: user.id, courseId: course.id },
+      });
+      if (created) await notify.courseEnrolled({ user, course, via: "admin" });
+    } else {
+      const programme = await Programme.findOne({ where: { slug: claim.programmeSlug } });
+      if (!programme) return res.status(404).json({ error: "That programme no longer exists." });
+      const existingUser = await User.findOne({ where: { email: claim.email } });
+      const pe = existingUser
+        ? await ProgrammeEnrollment.findOne({ where: { userId: existingUser.id, programmeId: programme.id } })
+        : null;
+      if (pe && Number(pe.amountPaid) > 0) {
+        // Already on the programme: this transfer is another instalment.
+        const result = await creditProgrammePayment({
+          pe,
+          programme,
+          reference: `transfer-${claim.id}`,
+          kind: "transfer",
+          amount,
+          paidAt: claim.paidOn ? new Date(claim.paidOn) : new Date(),
+          recordedBy: req.user.id,
+          note: `Bank transfer, approved from receipt ${claim.id}`,
+        });
+        await notifyAfterPayment({ user: existingUser, programme, result, amount });
+      } else {
+        await adminEnrolLearner({
+          name: claim.name,
+          email: claim.email,
+          phone: claim.phone,
+          programmeSlug: claim.programmeSlug,
+          amountPaid: amount,
+          paidAt: claim.paidOn || undefined,
+          note: `Bank transfer, approved from receipt ${claim.id}`,
+          adminId: req.user.id,
+        });
+      }
+    }
+
+    await claim.update({
+      status: "approved",
+      amount,
+      reviewedBy: req.user.id,
+      reviewedAt: new Date(),
+    });
+    res.json({ message: `${claim.name} is onboarded for ${item}. They have been emailed.` });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/transfers/admin/:id/reject — the money could not be matched.
+router.post("/admin/:id/reject", protect, strictAdminOnly, async (req, res, next) => {
+  try {
+    const claim = await TransferClaim.findByPk(req.params.id);
+    if (!claim) return res.status(404).json({ error: "Not found" });
+    if (claim.status !== "pending") {
+      return res.status(409).json({ error: `This receipt was already ${claim.status}.` });
+    }
+    const reason = String(req.body?.reason || "").slice(0, 1000);
+    await claim.update({ status: "rejected", reviewNote: reason, reviewedBy: req.user.id, reviewedAt: new Date() });
+    if (req.body?.emailPayer !== false) {
+      await notify.transferRejected({ claim, item: await describe(claim), reason });
+    }
+    res.json({ message: `Marked as not confirmed.${req.body?.emailPayer !== false ? ` ${claim.name} has been emailed.` : ""}` });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

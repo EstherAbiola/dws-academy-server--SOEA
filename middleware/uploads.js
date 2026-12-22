@@ -12,7 +12,7 @@ import multer from "multer";
 
 const MB = 1024 * 1024;
 
-function memoryUpload({ fileSize, allowed, label }) {
+export function memoryUpload({ fileSize, allowed, label }) {
   return multer({
     storage: multer.memoryStorage(),
     limits: { fileSize, files: 1 },
