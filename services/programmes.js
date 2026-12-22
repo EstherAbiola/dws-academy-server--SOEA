@@ -34,8 +34,8 @@ export const MODULE_COUNT = 11;
 export const INNER_CIRCLE_URL = "https://chat.whatsapp.com/I9JXZL1I00G1o5ThoXJA6L";
 // Paystack fees borne by the customer can push a charge a little above the price.
 const FEE_ALLOWANCE = 1.05;
-/** Programme modules still being prepared, shown as "Coming soon" (Esther, 17 December 2026). */
-export const COMING_SOON_MODULES = [6, 8];
+/** Programme modules still being prepared, shown as "Coming soon" (Esther, 17 December 2026: 6, 7, 8 and 10). */
+export const COMING_SOON_MODULES = [6, 7, 8, 10];
 // 3 × ₦166,667 is ₦500,001; amounts within this many naira of the price count as paid.
 const ROUNDING_ALLOWANCE = 5;
 
