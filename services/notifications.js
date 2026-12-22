@@ -343,7 +343,14 @@ export async function inactivityNudge({ user, days, course }) {
  * Short, scannable note for the team inbox: one line saying what happened, a table
  * of the details, and an optional "what to do" line.
  */
-export async function teamNote({ subject, intro = "", rows = [], action = "", lines = [] }) {
+export async function teamNote({
+  subject,
+  intro = "",
+  rows = [],
+  action = "",
+  lines = [],
+  link = { href: "/dashboard/programme-learners", label: "Open programme learners" },
+}) {
   const body = [
     intro ? p(escapeHtml(intro)) : "",
     rows.length ? table(rows.filter(([, v]) => v !== undefined && v !== null && v !== "")) : "",
@@ -357,7 +364,7 @@ export async function teamNote({ subject, intro = "", rows = [], action = "", li
     eyebrow: "Team update",
     title: subject,
     body,
-    action: { href: appUrl("/dashboard/programme-learners"), label: "Open programme learners" },
+    action: { href: appUrl(link.href), label: link.label },
     footerNote: "Sent automatically by the website.",
     signoff: "",
   });
@@ -375,7 +382,7 @@ export async function finishSigningUp({ user, step }) {
     body: `
       ${p(`Hi ${firstName(user)}, you made your ${BRAND_NAME} account${second ? " a few days ago" : ""}, but you have not started learning yet.`)}
       ${p("The easiest place to begin is free: Lesson 1 of <strong>The Eventpreneur</strong>, on structure, niche and positioning for your events business.")}
-      ${p(`Ready for more? Our 2027 Hybrid Programme gives you every course, live virtual classes and mentorship. Intake 1 begins on 19 January 2027, and registration closes on 12 January at 12 noon.`)}
+      ${p(`Ready for more? Our 2027 Hybrid Programme gives you every course, live virtual classes and mentorship. Intake 1 begins on 19 January 2027, and you can join at any time.`)}
     `,
     action: { href: appUrl("/free-class"), label: "Start the free class" },
     secondary: `<a href="${escapeHtml(appUrl("/join"))}" style="color:#a16207;font-weight:700;">See the hybrid programme</a>`,
@@ -408,4 +415,57 @@ export async function finishCheckout({ user, course }) {
     html,
     kind: "checkout_nudge",
   });
+}
+
+// ── Paid by bank transfer ─────────────────────────────────────────────────────
+
+/** To the payer, as soon as they send their receipt from the Join page. */
+export async function transferReceived({ claim, item }) {
+  const html = emailLayout({
+    preview: "We have received your payment receipt.",
+    eyebrow: "Receipt received",
+    title: "Thank you, we have received your receipt",
+    body: `
+      ${p(`Hi ${escapeHtml(String(claim.name).split(" ")[0])}, thank you for sending your bank transfer receipt for <strong>${escapeHtml(item)}</strong>.`)}
+      ${p("Our team will confirm the payment and set up your access, usually within one working day. You will get an email as soon as it is done.")}
+    `,
+    signoff: "Yours in Events,",
+  });
+  return safeSend({ to: claim.email, subject: "We have received your payment receipt", html, kind: "transfer_received" });
+}
+
+/** To the payer, when the team could not match their transfer. */
+export async function transferRejected({ claim, item, reason }) {
+  const html = emailLayout({
+    preview: "We could not confirm your bank transfer yet.",
+    eyebrow: "Payment not confirmed",
+    title: "We could not confirm your transfer yet",
+    body: `
+      ${p(`Hi ${escapeHtml(String(claim.name).split(" ")[0])}, thank you for sending your receipt for <strong>${escapeHtml(item)}</strong>. We have not been able to confirm the payment yet.`)}
+      ${reason ? p(`<strong>Reason:</strong> ${escapeHtml(reason)}`) : ""}
+      ${p("Please reply to this email or send us a WhatsApp message, and we will sort it out with you.")}
+    `,
+    signoff: "Here to help,",
+  });
+  return safeSend({ to: claim.email, subject: "We could not confirm your transfer yet", html, kind: "transfer_rejected" });
+}
+
+/** To a sponsor, once their transfer for other people is approved. */
+export async function sponsorConfirmed({ claim, item, people }) {
+  const list = people
+    .map((p) => `<li style="margin:0 0 6px;">${escapeHtml(p.name)} (${escapeHtml(p.email)})</li>`)
+    .join("");
+  const html = emailLayout({
+    preview: "Your sponsorship is confirmed.",
+    eyebrow: "Sponsorship confirmed",
+    title: "Thank you, your sponsorship is confirmed",
+    body: `
+      ${p(`Hi ${escapeHtml(String(claim.name).split(" ")[0])}, we have confirmed your payment for <strong>${escapeHtml(item)}</strong>.`)}
+      ${p("Each person below now has their own account and access, and we have sent them a welcome email with their login details:")}
+      <ul style="margin:0 0 16px;padding-left:20px;">${list}</ul>
+      ${p("Thank you for investing in their growth.")}
+    `,
+    signoff: "With gratitude,",
+  });
+  return safeSend({ to: claim.email, subject: "Your sponsorship is confirmed", html, kind: "sponsor_confirmed" });
 }

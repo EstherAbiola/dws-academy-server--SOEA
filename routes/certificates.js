@@ -1,4 +1,5 @@
 import express from "express";
+import CourseFeedback from "../models/CourseFeedback.js";
 import crypto from "crypto";
 import Certificate from "../models/Certificate.js";
 import Enrollment from "../models/Enrollment.js";
@@ -35,6 +36,12 @@ router.post("/issue", protect, async (req, res, next) => {
       Course.findByPk(courseId, { include: [{ model: User, as: "instructor", attributes: ["name"] }] }),
     ]);
     if (!course) return res.status(404).json({ error: "Course not found" });
+
+    // Free classes ask for feedback before the certificate (Esther, 22 December 2026).
+    const isFree = course.pricingType === "free" || Number(course.price || 0) === 0;
+    if (isFree && !(await CourseFeedback.findOne({ where: { userId: req.user.id, courseId } }))) {
+      return res.status(428).json({ error: "Please share your feedback to get your certificate.", needsFeedback: true });
+    }
 
     let certificateId = generateCertificateId();
     // Vanishingly unlikely to collide, but guard against it rather than trust it blindly.

@@ -565,7 +565,7 @@ describe("Batch 4", () => {
     const pe = await ProgrammeEnrollment.findOne({ include: [{ model: Programme }] });
     const summary = await programmeSummary(pe, pe.Programme);
     for (const m of summary.modules) {
-      assert.equal(m.comingSoon, [6, 8].includes(m.number));
+      assert.equal(m.comingSoon, [6, 7, 8, 10].includes(m.number));
       assert.equal(typeof m.published, "boolean");
     }
   });
