@@ -170,6 +170,12 @@ router.post("/my/:id/certificate", protect, async (req, res, next) => {
     const pe = await myEnrolment(req);
     if (!pe) return res.status(404).json({ error: "Not found" });
     const status = await programmeCertificateStatus(req.user.id, pe, pe.Programme);
+    if (!status.eligible && !status.certificate && status.modulesDone >= status.modulesTotal) {
+      return res.status(403).json({
+        error: `Please share your review on every course first: ${status.reviewsMissing.map((c) => c.title).join(", ")}.`,
+        ...status,
+      });
+    }
     if (!status.eligible && !status.certificate) {
       return res.status(403).json({
         error: `Finish every module to get your programme certificate. You have finished ${status.modulesDone} of ${status.modulesTotal}.`,

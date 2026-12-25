@@ -7,6 +7,7 @@ import Enrollment from "../models/Enrollment.js";
 import LessonProgress from "../models/LessonProgress.js";
 import User from "../models/User.js";
 import ProgrammeCertificate from "../models/ProgrammeCertificate.js";
+import CourseFeedback from "../models/CourseFeedback.js";
 import { MODULE_COUNT } from "./programmes.js";
 
 /** Programme learners at or past this share of their lessons are "nearly done". */
@@ -98,10 +99,21 @@ export async function finishedModules(userId) {
 export async function programmeCertificateStatus(userId, pe, programme) {
   const modules = await finishedModules(userId);
   const existing = await ProgrammeCertificate.findOne({ where: { userId, programmeId: programme.id } });
+  // The review on every course is compulsory (Esther, 25 December 2026), so finished courses without one hold it back too.
+  const done = await Enrollment.findAll({
+    where: { userId, isCompleted: true },
+    attributes: ["courseId"],
+    include: [{ model: Course, attributes: ["title", "programmeModule"], where: { programmeModule: { [Op.between]: [1, MODULE_COUNT] } } }],
+  });
+  const reviewed = new Set(
+    (await CourseFeedback.findAll({ where: { userId, courseId: done.map((e) => e.courseId) }, attributes: ["courseId"] })).map((f) => f.courseId),
+  );
+  const reviewsMissing = done.filter((e) => !reviewed.has(e.courseId)).map((e) => ({ courseId: e.courseId, title: e.Course.title }));
   return {
-    eligible: modules.length >= MODULE_COUNT,
+    eligible: modules.length >= MODULE_COUNT && reviewsMissing.length === 0,
     modulesDone: modules.length,
     modulesTotal: MODULE_COUNT,
+    reviewsMissing,
     certificate: existing ? publicProgrammeCertificate(existing) : null,
   };
 }

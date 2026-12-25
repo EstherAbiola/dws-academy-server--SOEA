@@ -150,6 +150,31 @@ describe("Whole-programme certificate", () => {
     assert.equal(res.status, 403);
     assert.match(res.body.error, /Finish every module/);
   });
+
+  it("also needs a review on every course, then issues it", async () => {
+    const CourseFeedback = (await import("../models/CourseFeedback.js")).default;
+    const learner = await createUser({ email: "all.done@example.com", name: "All Done" });
+    await request(app)
+      .post("/api/programmes/admin/learners")
+      .set(auth(adminToken))
+      .send({ name: learner.name, email: learner.email, programmeSlug: "professional-year", complimentary: true });
+    const pe = await ProgrammeEnrollment.findOne({ where: { userId: learner.id } });
+    const courses = [...programmeCourses];
+    for (let m = 6; m <= 11; m += 1) courses.push(await createCourse({ title: `Module ${m}`, programmeModule: m, createdBy: admin.id }));
+    for (const c of courses) {
+      const [e] = await Enrollment.findOrCreate({ where: { userId: learner.id, courseId: c.id } });
+      await e.update({ isCompleted: true, progress: 100 });
+    }
+    const refused = await request(app).post(`/api/programmes/my/${pe.id}/certificate`).set(auth(signTokenFor(learner)));
+    assert.equal(refused.status, 403);
+    assert.match(refused.body.error, /review on every course/);
+    for (const c of courses) {
+      await CourseFeedback.create({ userId: learner.id, courseId: c.id, rating: 5, mostUseful: "a", improve: "b", recommend: "yes", readyForMore: "yes" });
+    }
+    const ok = await request(app).post(`/api/programmes/my/${pe.id}/certificate`).set(auth(signTokenFor(learner)));
+    assert.equal(ok.status, 200);
+    assert.match(ok.body.certificate.certificateId, /^SOEA-P/);
+  });
 });
 
 describe("Partner enquiries", () => {
