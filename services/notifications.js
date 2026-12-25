@@ -597,3 +597,29 @@ export async function sponsoredWelcome({ user, what, sponsor, accountCreated }) 
   });
   return safeSend({ to: user.email, subject: "Your sponsored place is confirmed", html, kind: "sponsored_welcome" });
 }
+
+/** Sent to a sponsor once their payment is in, with the code to share. */
+export async function sponsorshipPaid({ order, coupon, packageName }) {
+  const where = coupon.appliesTo === "starter" ? appUrl(`/courses?code=${coupon.code}`) : appUrl(`/join?code=${coupon.code}`);
+  const html = emailLayout({
+    preview: `Your sponsor code for ${order.seats} ${order.seats === 1 ? "place" : "places"}: ${coupon.code}`,
+    eyebrow: "SOEA Futures Scholarship",
+    title: "Thank you for sponsoring",
+    body: `
+      ${p(`Hi ${escapeHtml(String(order.contactName).split(" ")[0] || "there")}, thank you. We have received your payment for <strong>${order.seats} ${escapeHtml(packageName)} ${order.seats === 1 ? "place" : "places"}</strong> for ${escapeHtml(order.organisation)}.`)}
+      ${p("Here is your sponsor code. Share it with the people you are sponsoring. Each person uses it once to join for free, until all your places are taken.")}
+      <p style="margin:0 0 16px;font-size:26px;font-weight:800;letter-spacing:2px;background:#fef9c3;border-radius:10px;padding:14px 18px;text-align:center;">${escapeHtml(coupon.code)}</p>
+      ${p(`They can go straight to <a href="${escapeHtml(where)}" style="color:#a16207;font-weight:700;">${escapeHtml(where)}</a>, create an account and enter the code.${coupon.appliesTo === "starter" ? " Each person chooses their own three online courses." : ""}`)}
+      ${table([
+        ["Package", packageName],
+        ["Places", String(order.seats)],
+        ["Amount paid", `₦${Number(order.amount).toLocaleString("en-NG")}`],
+        ["Reference", order.reference],
+      ])}
+      ${p("A member of our team will also reach out to you, to thank you and to agree how you would like to receive progress updates.")}
+    `,
+    footerNote: `You are receiving this because you sponsored places with ${BRAND_NAME}.`,
+    signoff: "Yours in Events,",
+  });
+  return safeSend({ to: order.email, subject: `Your sponsor code: ${coupon.code}`, html, kind: "sponsorship_paid" });
+}

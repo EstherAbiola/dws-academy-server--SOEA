@@ -47,6 +47,7 @@ import feedbackRoutes from "./routes/feedback.js";
 import partnerRoutes from "./routes/partners.js";
 import webinarRoutes from "./routes/webinar.js";
 import couponRoutes from "./routes/coupons.js";
+import sponsorshipRoutes from "./routes/sponsorships.js";
 import programmeRoutes from "./routes/programmes.js";
 import { apiLimiter } from "./middleware/rateLimit.js";
 import { uploadErrorHandler } from "./middleware/uploads.js";
@@ -196,6 +197,7 @@ app.use("/api/feedback", feedbackRoutes);
 app.use("/api/partners", partnerRoutes);
 app.use("/api/webinar", webinarRoutes);
 app.use("/api/coupons", couponRoutes);
+app.use("/api/sponsorships", sponsorshipRoutes);
 
 app.get("/api/health", (req, res) => res.json({ status: "ok" }));
 app.get("/", (req, res) => res.send("API is running"));

@@ -27,7 +27,20 @@ const limiter = rateLimit({
 
 const normal = (code) => String(code ?? "").trim().toUpperCase().replace(/\s+/g, "");
 
+/** Courses a Starter code can choose from: published, paid courses (not the free class). */
+async function starterCourses() {
+  const courses = await Course.findAll({
+    where: { status: "published", pricingType: "paid" },
+    attributes: ["id", "title", "programmeModule"],
+    order: [["programmeModule", "ASC"], ["title", "ASC"]],
+  });
+  return courses.filter((c) => !/free class/i.test(c.title));
+}
+
 async function describe(coupon) {
+  if (coupon.appliesTo === "starter") {
+    return { label: `${coupon.courseChoices} online courses of your choice` };
+  }
   if (coupon.appliesTo === "programme") {
     const programme = await Programme.findOne({ where: { slug: coupon.programmeSlug } });
     return { programme, label: programme?.name || "the programme" };
@@ -57,6 +70,8 @@ router.post("/check", limiter, async (req, res, next) => {
       appliesTo: coupon.appliesTo,
       programmeSlug: programme?.slug || null,
       courseId: course?.id || null,
+      courseChoices: coupon.appliesTo === "starter" ? coupon.courseChoices : 0,
+      courses: coupon.appliesTo === "starter" ? (await starterCourses()).map((c) => ({ id: c.id, title: c.title })) : [],
     });
   } catch (err) {
     next(err);
@@ -88,6 +103,15 @@ router.post("/redeem", protect, limiter, async (req, res, next) => {
         sendWelcome: false,
         source: "sponsored",
       });
+    } else if (coupon.appliesTo === "starter") {
+      const picked = [...new Set((Array.isArray(req.body?.courseIds) ? req.body.courseIds : []).map(String))];
+      const allowed = new Set((await starterCourses()).map((c) => c.id));
+      if (picked.length !== coupon.courseChoices || picked.some((id) => !allowed.has(id))) {
+        return res.status(400).json({ error: `Please choose ${coupon.courseChoices} courses.` });
+      }
+      for (const courseId of picked) {
+        await Enrollment.findOrCreate({ where: { userId: user.id, courseId }, defaults: { userId: user.id, courseId } });
+      }
     } else {
       if (!course) return res.status(400).json({ error: "This code is not valid." });
       const [, created] = await Enrollment.findOrCreate({
@@ -171,7 +195,7 @@ router.post("/admin", protect, strictAdminOnly, async (req, res, next) => {
       return res.status(400).json({ error: "Codes use 4 to 30 letters, numbers or dashes." });
     }
     if (await Coupon.findOne({ where: { code } })) return res.status(409).json({ error: "That code is already in use." });
-    const appliesTo = b.appliesTo === "course" ? "course" : "programme";
+    const appliesTo = ["course", "starter"].includes(b.appliesTo) ? b.appliesTo : "programme";
     if (appliesTo === "programme" && !(await Programme.findOne({ where: { slug: b.programmeSlug || "" } }))) {
       return res.status(400).json({ error: "Choose the programme this code opens." });
     }
@@ -184,6 +208,7 @@ router.post("/admin", protect, strictAdminOnly, async (req, res, next) => {
       sponsor: String(b.sponsor || "").trim().slice(0, 200),
       appliesTo,
       programmeSlug: appliesTo === "programme" ? b.programmeSlug : null,
+      courseChoices: 3,
       courseId: appliesTo === "course" ? b.courseId : null,
       seats,
       expiresAt: b.expiresAt ? new Date(b.expiresAt) : null,

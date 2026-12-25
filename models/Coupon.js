@@ -13,10 +13,12 @@ const Coupon = sequelize.define(
     id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
     code: { type: DataTypes.STRING, allowNull: false, unique: true },
     sponsor: { type: DataTypes.STRING, allowNull: false, defaultValue: "" },
-    // What the code opens: "programme" (with programmeSlug) or "course" (with courseId).
+    // What the code opens: "programme" (with programmeSlug), "course" (with courseId),
+    // or "starter": the person chooses any 3 courses (the Starter package).
     appliesTo: { type: DataTypes.STRING, allowNull: false, defaultValue: "programme" },
     programmeSlug: { type: DataTypes.STRING, allowNull: true },
     courseId: { type: DataTypes.UUID, allowNull: true },
+    courseChoices: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 3 },
     seats: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 1 },
     used: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     expiresAt: { type: DataTypes.DATE, allowNull: true },
