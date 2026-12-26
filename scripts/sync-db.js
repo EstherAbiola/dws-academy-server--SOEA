@@ -24,6 +24,7 @@ import "../models/PartnerEnquiry.js";
 import "../models/WebinarRegistration.js";
 import "../models/Coupon.js";
 import "../models/SponsorOrder.js";
+import "../models/TrustedDevice.js";
 import { ensureProgrammes } from "../services/programmes.js";
 import { ensureModuleQuizzes } from "../services/quizBank.js";
 import { removeUnpaidFoundations } from "../services/foundationsCleanup.js";
