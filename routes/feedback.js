@@ -5,6 +5,7 @@ import Enrollment from "../models/Enrollment.js";
 import User from "../models/User.js";
 import { protect, strictAdminOnly } from "../middleware/auth.js";
 import * as notify from "../services/notifications.js";
+import { answerProblem } from "../utils/reviewAnswers.js";
 
 /**
  * Feedback a learner gives when they finish a course: a star rating, three guided
@@ -42,8 +43,9 @@ router.post("/:courseId", protect, async (req, res, next) => {
     const readyForMore = clean(req.body?.readyForMore, 20);
     const comments = clean(req.body?.comments);
     if (!(rating >= 1 && rating <= 5)) return res.status(400).json({ error: "Please choose a star rating." });
-    if (!mostUseful || !improve || !recommend) {
-      return res.status(400).json({ error: "Please answer the three questions." });
+    for (const [field, text] of [["mostUseful", mostUseful], ["improve", improve], ["recommend", recommend]]) {
+      const problem = answerProblem(text);
+      if (problem) return res.status(400).json({ error: problem, field });
     }
     if (!READY[readyForMore]) {
       return res.status(400).json({ error: "Please tell us if you are ready to continue with the other courses." });

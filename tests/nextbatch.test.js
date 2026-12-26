@@ -279,3 +279,51 @@ describe("Reviews on the course page", () => {
     assert.equal(after.body.totalReviews, 0);
   });
 });
+
+describe("Course reminders and marketing contacts", () => {
+  it("reminds finished learners to review and others to finish, once each, within the daily cap", async () => {
+    const { sendCourseReminders } = await import("../services/dailyJob.js");
+    const course = await createCourse({ title: "Reminder Course", createdBy: admin.id });
+    const old = new Date(Date.now() - 5 * 86400000);
+    const people = [];
+    for (let i = 0; i < 3; i += 1) {
+      const u = await createUser({ email: `rem${i}@example.com`, name: `Rem ${i}` });
+      const e = await Enrollment.create({ userId: u.id, courseId: course.id, isCompleted: i === 0 });
+      await Enrollment.update({ createdAt: old }, { where: { id: e.id }, silent: true });
+      people.push(u);
+    }
+    sent.length = 0;
+    const first = await sendCourseReminders(new Date(), 2);
+    assert.equal(first.review + first.finish, 2, "stays within the cap");
+    assert.equal(first.review, 1, "the finished learner gets the review reminder first");
+    assert.ok(sent.some((m) => m.to === "rem0@example.com" && /certificate is waiting/.test(m.subject)));
+    const second = await sendCourseReminders(new Date(), 10);
+    assert.equal(second.review + second.finish, 1, "the rest go out the next day, nobody twice");
+    const third = await sendCourseReminders(new Date(), 10);
+    assert.equal(third.review + third.finish, 0);
+  });
+
+  it("copies learners into the Resend list once, only when switched on", async () => {
+    const { syncMarketingContacts } = await import("../services/marketingContacts.js");
+    const calls = [];
+    const fake = async (url, opts) => {
+      calls.push(JSON.parse(opts.body));
+      return { ok: true, status: 201 };
+    };
+    delete process.env.RESEND_SEGMENT_ID;
+    assert.equal(await syncMarketingContacts({ fetchImpl: fake }), 0, "off without the segment");
+    process.env.RESEND_SEGMENT_ID = "seg_123";
+    process.env.RESEND_API_KEY = process.env.RESEND_API_KEY || "re_test";
+    const u = await createUser({ email: "contact.me@example.com", name: "Bisi Ade Ola" });
+    await u.update({ emailVerified: true });
+    const n = await syncMarketingContacts({ fetchImpl: fake });
+    assert.ok(n >= 1);
+    const mine = calls.find((c) => c.email === "contact.me@example.com");
+    assert.equal(mine.first_name, "Bisi");
+    assert.deepEqual(mine.segments, [{ id: "seg_123" }]);
+    calls.length = 0;
+    await syncMarketingContacts({ fetchImpl: fake });
+    assert.ok(!calls.some((c) => c.email === "contact.me@example.com"), "never sent twice");
+    delete process.env.RESEND_SEGMENT_ID;
+  });
+});
