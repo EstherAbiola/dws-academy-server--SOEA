@@ -254,3 +254,28 @@ describe("Sponsor codes", () => {
     assert.equal(res.status, 400);
   });
 });
+
+describe("Reviews on the course page", () => {
+  it("shows the compulsory review (rating, most useful, first name and initial) and lets the team hide it", async () => {
+    const CourseFeedback = (await import("../models/CourseFeedback.js")).default;
+    const course = await createCourse({ title: "Reviewed Course", createdBy: admin.id });
+    const learner = await createUser({ email: "review.public@example.com", name: "Chioma Grace Okafor" });
+    const fb = await CourseFeedback.create({
+      userId: learner.id, courseId: course.id, rating: 4,
+      mostUseful: "The pricing worksheet.", improve: "PRIVATE improve note", recommend: "Yes", readyForMore: "yes",
+    });
+    const res = await request(app).get(`/api/reviews/${course.id}`);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.totalReviews, 1);
+    assert.equal(res.body.avgRating, 4);
+    assert.equal(res.body.reviews[0].User.name, "Chioma O.");
+    assert.equal(res.body.reviews[0].comment, "The pricing worksheet.");
+    assert.ok(!JSON.stringify(res.body).includes("PRIVATE"));
+    assert.ok(!JSON.stringify(res.body).includes("review.public@example.com"));
+
+    const hide = await request(app).patch(`/api/feedback/admin/${fb.id}`).set(auth(adminToken)).send({ hidden: true });
+    assert.equal(hide.status, 200);
+    const after = await request(app).get(`/api/reviews/${course.id}`);
+    assert.equal(after.body.totalReviews, 0);
+  });
+});

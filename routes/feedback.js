@@ -102,4 +102,16 @@ router.get("/admin", protect, strictAdminOnly, async (req, res, next) => {
   }
 });
 
+// PATCH /api/feedback/admin/:id — show or hide a review on the course page
+router.patch("/admin/:id", protect, strictAdminOnly, async (req, res, next) => {
+  try {
+    const row = await CourseFeedback.findByPk(req.params.id);
+    if (!row) return res.status(404).json({ error: "Feedback not found" });
+    await row.update({ hidden: req.body?.hidden === true });
+    res.json({ id: row.id, hidden: row.hidden });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;
